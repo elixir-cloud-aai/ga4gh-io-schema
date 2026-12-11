@@ -1,14 +1,16 @@
 # ELIXIR On-Cloud
 
-[ELIXIR On-Cloud](https://docs.elixir-on.cloud/) runs GA4GH Cloud services
-for research across ELIXIR Nodes. Its deployment uses IO schemas along the
-whole lifecycle that the [Adoption](index.md) page summarises: a researcher
-picks a workflow in a tool registry, fills in a form built from its IO
-schema in a web portal, and reads the outputs of the run by the titles and
-viewer hints of the schema. This page describes what the deployment does
-with the profile and where its own documentation is; it is a description of
-one adopter, not part of the profile, and the profile doesn't depend on any
-of the software named here.
+[ELIXIR On-Cloud](https://docs.elixir-on.cloud/) is a federation testbed
+and toolkit: open-source implementations of the GA4GH Cloud APIs, and
+patterns for running them together, which ELIXIR Nodes deploy and test
+across their own infrastructure. It is not a production service. Its
+testbed uses IO schemas along the whole lifecycle that the
+[Adoption](index.md) page summarises: a user picks a workflow in a tool
+registry, fills in a form built from its IO schema in a web portal, and
+reads the outputs of the run by the titles and viewer hints of the schema.
+This page describes what the testbed does with the profile and where its
+own documentation is; it is a description of one adopter, not part of the
+profile, and the profile doesn't depend on any of the software named here.
 
 !!! warning "In development"
     The forms and output views are on development versions: the portal
@@ -108,7 +110,7 @@ schema) show their outputs as the WES service reports them.
 ## Documentation
 
 - [Tutorial: Run a Workflow from Its I/O Schema](https://docs.elixir-on.cloud/en/latest/researchers/tutorial-io-schema/):
-  the whole flow on the deployed services, step by step, with the demo
+  the whole flow on the testbed's services, step by step, with the demo
   workflow.
 - [Use Krini](https://docs.elixir-on.cloud/en/latest/researchers/krini/):
   the portal, for researchers.
