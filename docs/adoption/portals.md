@@ -318,9 +318,11 @@ package builds the normalised outputs object from a WES run log.
 
 ### Reference client
 
-No client implements the profile yet. ELIXIR Cloud Components plans
+No released client implements the profile yet. Cloud Components has
 elements that render input forms, build run requests and show outputs from
-IO schemas (see [Implementations](../specification/conformance.md#implementations)).
+IO schemas, on an integration branch that isn't released yet (see
+[Implementations](../specification/conformance.md#implementations)); the
+portal of [ELIXIR On-Cloud](elixir-on-cloud.md) uses them.
 The [End-to-end demo](demo.md#3-run-it-from-a-portal) lists what a portal
 should show for its workflow, as a check for a client.
 

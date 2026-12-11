@@ -32,6 +32,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   so a minor version); `1.0.0` stays registrable from release 0.3.0.
   `examples/demo/register.py --add-version` adds a version to a registered
   tool and keeps its other versions. (#164)
+- A page under Adoption, "ELIXIR On-Cloud", describes an adopter: forms
+  from IO schemas served by TRS-Filer, run requests to Conquest and
+  outputs shown by the schema's titles and viewer hints, in the Krini
+  portal, with links to its documentation. The table of implementations
+  lists Cloud Components as in development (on an integration branch, not
+  released) instead of planned. Documentation only. (#170)
 
 ### Fixed
 

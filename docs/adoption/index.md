@@ -6,6 +6,9 @@ The profile is independent of workflow engines. Its integration with the GA4GH A
 * [WES](wes.md): validating run requests against IO schemas.
 * [Portals and clients](portals.md): rendering forms, resolving DRS
   identifiers and interpreting outputs.
+* [ELIXIR On-Cloud](elixir-on-cloud.md): an adopter: forms from IO
+  schemas served by TRS-Filer, run requests to a WES service and outputs
+  shown by the schema, in a web portal on deployed services.
 * [End-to-end demo](demo.md): a WDL workflow registered in TRS-Filer with
   its IO schema and run on Conquest, from a portal or the command line; a
   guide for adopters with deployed services, not the live demo.

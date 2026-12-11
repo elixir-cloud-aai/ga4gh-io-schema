@@ -132,6 +132,7 @@ nav:
       - TRS: adoption/trs.md
       - WES: adoption/wes.md
       - Portals and clients: adoption/portals.md
+      - ELIXIR On-Cloud: adoption/elixir-on-cloud.md
       - End-to-end demo: adoption/demo.md
       - Demo with TRS-Filer: adoption/demo-trs-filer.md
       - Form proof of concept: adoption/form.md
