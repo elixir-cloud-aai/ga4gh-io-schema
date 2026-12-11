@@ -81,10 +81,12 @@ the samtools image is `quay.io/biocontainers/samtools:1.24--h9dcdb79_1`.
 - **For the portal part:** a portal that renders forms from IO schemas, finds
   TRS-Filer and Conquest (e.g., in a service registry), and builds run
   requests with Conquest's engine parameters, such as Krini with the form of
-  ELIXIR Cloud Components. These are under development; until they are
-  deployed, the [command-line path](#2-run-it-from-the-command-line) is the
-  demo, and the [prototype](prototype.md) shows steps 1 and 2 of [Run it
-  from a portal](#3-run-it-from-a-portal) locally.
+  Cloud Components. These are under development and not released; the
+  portal of [ELIXIR On-Cloud](elixir-on-cloud.md) runs development builds
+  of them. Without such a portal, the
+  [command-line path](#2-run-it-from-the-command-line) is the demo, and the
+  [prototype](prototype.md) shows steps 1 and 2 of [Run it from a
+  portal](#3-run-it-from-a-portal) locally.
 
 The commands below are for Bash; set the URLs of the deployments first:
 
@@ -228,7 +230,8 @@ that resolves TRS URLs needs neither.
 ## 3. Run it from a portal
 
 Once a portal as described in [Prerequisites](#prerequisites) is deployed
-(e.g., Krini with the I/O Schema form, still under development):
+(e.g., Krini with the I/O Schema form, still under development; see
+[ELIXIR On-Cloud](elixir-on-cloud.md)):
 
 1. Log in and choose to run a workflow; pick "I/O Schema demo". Expected: a
    form with the titled fields of the table above: a file reference for the

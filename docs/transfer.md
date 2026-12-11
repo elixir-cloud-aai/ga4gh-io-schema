@@ -77,10 +77,10 @@ name elixir-cloud-aai, the host of the repository.
   | Class | Implementations | Met? |
   | ----- | ----- | ----- |
   | Validator | `ga4gh-io-schema` (Python) | No: one |
-  | Request builder (client) | `ga4gh-io-schema` (Python); ELIXIR Cloud Components (TypeScript, planned) | No: one, one planned |
-  | Form renderer (client) | Form proof of concept in this repository; ELIXIR Cloud Components (planned) | No |
+  | Request builder (client) | `ga4gh-io-schema` (Python); Cloud Components (TypeScript, in development, not released) | No: one, one in development |
+  | Form renderer (client) | Form proof of concept in this repository; Cloud Components (in development, not released) | No |
   | WES server | `ga4gh-io-schema wes-validate` (a library, not yet in a WES) | No: none in a WES |
-  | Output normaliser | `ga4gh-io-schema` (Python); ELIXIR Cloud Components (planned) | No: one, one planned |
+  | Output normaliser | `ga4gh-io-schema` (Python); Cloud Components (in development, not released) | No: one, one in development |
 
   All implementations so far come from one group.
 
