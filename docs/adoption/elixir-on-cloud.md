@@ -57,6 +57,13 @@ can also be uploaded or given by URL. It then:
   name), as [Engine bindings](../specification/engine-bindings.md)
   defines. Users never write the request themselves.
 
+Conquest runs workflows only from GitHub repositories, not from TRS
+descriptor URLs. For Conquest, Krini therefore takes the repository, the
+commit and the main file from the source URL of the primary descriptor in
+TRS-Filer and sends them as Conquest's workflow URL and engine parameters,
+so only workflows with a GitHub source at a full commit run there (see
+also the [end-to-end demo](demo.md#2-run-it-from-the-command-line)).
+
 ## Outputs of runs
 
 Krini records in the tags of a run where its schema came from, finds the
@@ -65,8 +72,9 @@ schema again when the run is opened, and shows the outputs of the run:
 - by the titles and descriptions of the schema's outputs, in the schema's
   order (see [the normalised outputs object](../specification/outputs.md#the-normalised-outputs-object));
 - with the viewer hints of the schema: an output with `html-viewer` is
-  previewed in a sandboxed frame, other files are offered for download
-  (see [Rendering schemas and outputs](../security.md#rendering-schemas-and-outputs));
+  previewed in a sandboxed frame, one with `table-viewer` is shown as a
+  table with escaped cells, and other files are offered for download (see
+  [Rendering schemas and outputs](../security.md#rendering-schemas-and-outputs));
 - as partial for a run that ended without completing, with the outputs
   that are missing named (see
   [Runs that don't complete](../specification/outputs.md#runs-that-dont-complete)).
