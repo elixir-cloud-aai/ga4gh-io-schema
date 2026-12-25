@@ -25,7 +25,7 @@ See also [Security considerations](../security.md).
 ### Writing tabular files
 
 A client that lets users enter the rows of a tabular file against
-`x-ga4gh-tabular-schema` (e.g., in a spreadsheet grid) and writes the file
+`x-ga4gh-tabular-schema` (for example, in a spreadsheet grid) and writes the file
 for the run SHOULD write it as this section describes, so that two clients
 that write the same rows produce the same file, and the workflow reads it
 the same way. While the keyword is experimental, these are
@@ -44,7 +44,7 @@ don't define. If the file reference has `compression`, the client
 compresses the written file accordingly, or doesn't offer to write it.
 
 **Rows.** The rows are an array of objects, one per row, in the order in
-which the user entered them, with typed JSON values (e.g., the number `2`,
+which the user entered them, with typed JSON values (for example, the number `2`,
 not the string `"2"`). Clients SHOULD validate the rows against the hint
 (with the semantics of [Dialect and validation of
 values](meta-schema.md#dialect-and-validation-of-values)) before they write
@@ -55,12 +55,12 @@ entered in the client; it doesn't download or read a file (see
 **Columns and their order.** The columns are the names of `properties` of
 `items`, all of them, required or not, in the order in which they are
 written in the schema document; members of a row that `properties` doesn't
-name (e.g., allowed by `additionalProperties` or `patternProperties`) are
+name (for example, allowed by `additionalProperties` or `patternProperties`) are
 not written. JSON gives the order of object members no meaning
 ([RFC 8259, Section 4](https://www.rfc-editor.org/rfc/rfc8259#section-4)),
 so clients SHOULD read the schema document with a parser that keeps the
 order of members as written. JavaScript's `JSON.parse` keeps it, except for
-names that are array indices (e.g., `"1"`), which come first, in ascending
+names that are array indices (for example, `"1"`), which come first, in ascending
 order ([ECMA-262,
 OrdinaryOwnPropertyKeys](https://tc39.es/ecma262/#sec-ordinaryownpropertykeys));
 authors SHOULD NOT use such names as columns. The order matters to readers
@@ -97,7 +97,7 @@ A client SHOULD NOT write a TSV file in which a header name or a cell
 contains a tab, CR or LF, which would split the field or the record; it
 rejects the value instead, as a failure of the row, so that the user can
 correct it. The file is UTF-8, without a byte order mark. Where the client declares
-the media type of the file (e.g., in `Content-Type` when it uploads the
+the media type of the file (for example, in `Content-Type` when it uploads the
 file), it uses `text/csv; charset=utf-8; header=present` or
 `text/tab-separated-values; charset=utf-8`.
 
@@ -106,8 +106,8 @@ file), it uses `text/csv; charset=utf-8; header=present` or
 | Value | Cell |
 | ----- | ----- |
 | string | the string as it is, encoded by the dialect |
-| integer | decimal digits, with a leading `-` if negative, without `+`, leading zeros, fraction or exponent (e.g., `-12`) |
-| number | the number in the syntax of JSON numbers ([RFC 8259, Section 6](https://www.rfc-editor.org/rfc/rfc8259#section-6)), as JSON serialisers write it (e.g., `0.5`, `1e+21`) |
+| integer | decimal digits, with a leading `-` if negative, without `+`, leading zeros, fraction or exponent (for example, `-12`) |
+| number | the number in the syntax of JSON numbers ([RFC 8259, Section 6](https://www.rfc-editor.org/rfc/rfc8259#section-6)), as JSON serialisers write it (for example, `0.5`, `1e+21`) |
 | boolean | `true` or `false`, in lowercase |
 | `null`, or a member that the row doesn't have | an empty cell |
 | array or object | none: the row is rejected |
@@ -127,7 +127,7 @@ a change of WES:
 * **As an attachment:** the client attaches the file to the run request
   (`workflow_attachment` of the WES `RunRequest`, see [Run
   requests](engine-bindings.md#run-requests)) and sets the input to its
-  relative path (e.g., `samplesheet.csv`), which refers to that
+  relative path (for example, `samplesheet.csv`), which refers to that
   attachment (see [Values](files.md#values)). This works only if the file
   reference has no `schemes`, which would allow absolute URIs only, and
   only with a WES server that takes attachments and passes them to the
@@ -137,7 +137,7 @@ a change of WES:
   learn it from their configuration, as for workflow URLs (see [Can the WES
   fetch the workflow?](../adoption/wes.md#can-the-wes-fetch-the-workflow)).
 * **By upload:** the client stores the file where the deployment allows it
-  (e.g., an object store or a DRS server) and sets the input to its
+  (for example, an object store or a DRS server) and sets the input to its
   absolute URI, with a scheme in `schemes` of the file reference, if it has
   `schemes`, and on the deployment's allow-list.
 
