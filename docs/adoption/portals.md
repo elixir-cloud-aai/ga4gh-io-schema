@@ -199,6 +199,17 @@ the branch, and render the control of the chosen branch. With `oneOf`
 instead of `anyOf`, a string that is valid against both branches fails,
 because `oneOf` allows exactly one; converters use `anyOf`.
 
+**Sample sheets.** A file reference with an `x-ga4gh-tabular-schema`
+(e.g., a CSV sample sheet) can also be offered as a grid in which users
+enter the rows, one column per property of the rows. The client then
+writes the file and attaches or uploads it, as
+[Writing tabular files](../specification/keywords.md#writing-tabular-files)
+describes: columns in the order of `properties`, a header, the dialect of
+the `mediaType`, empty cells for absent values, and file references in the
+cells as absolute URIs. Validate the rows against the hint before writing;
+the client doesn't download an existing sheet to check it (see
+[Tabular data and cloud sovereignty](../specification/keywords.md#tabular-data-and-cloud-sovereignty)).
+
 **Error messages.** When a value fails validation (step 7), show the
 `x-ga4gh-error-message` that covers the failure, if there is one, next to
 the input, in place of the validator's message; the rules for which

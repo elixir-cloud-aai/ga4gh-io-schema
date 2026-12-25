@@ -38,6 +38,18 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   portal, with links to its documentation. The table of implementations
   lists Cloud Components as in development (on an integration branch, not
   released) instead of planned. Documentation only. (#170)
+- How clients write a tabular file from rows entered against
+  `x-ga4gh-tabular-schema` ("Writing tabular files" in Keywords): the
+  columns are the `properties` of the rows in the order written in the
+  schema document, with a header of their names; RFC 4180 CSV (comma,
+  CRLF, double quotes) for `text/csv` and unquoted TSV (tab, LF) for
+  `text/tab-separated-values`, in UTF-8; strings as they are, numbers in
+  JSON syntax, `true`/`false`, empty cells for absent and `null` values,
+  no arrays or objects; delivered as a WES attachment with a relative path
+  or uploaded and given by its URI. Recommendations (SHOULD) while the
+  keyword is experimental, also as requirement 7 of the form renderer
+  class; the meta-schema is unchanged and validation of tabular files
+  stays deferred. (#155)
 
 ### Fixed
 

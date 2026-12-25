@@ -177,6 +177,12 @@ applies the meta-schema accepts `missing-schema`.
    of [The workflow block](identity.md#the-workflow-block) for a schema
    document fetched for a tool version: it MUST NOT use a schema document
    silently whose checksum or TRS identifiers don't match the workflow.
+7. A form renderer that writes a tabular file from rows that users enter
+   against an `x-ga4gh-tabular-schema` (e.g., in a spreadsheet grid)
+   SHOULD write it as defined in
+   [Writing tabular files](keywords.md#writing-tabular-files): the columns
+   in the order of `properties`, a header, the dialect of the `mediaType`
+   and the cells as defined there.
 
 ### Request builder
 
