@@ -1,0 +1,462 @@
+# SPDX-FileCopyrightText: 2026 ELIXIR On-Cloud <cloud-service@elixir-europe.org>
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Tests of the sample sheets of the form proof of concept.
+
+They cover the way from the rows of the grid to the run request: writing
+the file by the rules of "Writing tabular files" in
+``docs/specification/keywords.md`` (``prototype/host/sheets.py``), checking
+the rows against ``x-ga4gh-tabular-schema``, and attaching the file to the
+request (``prototype/host/form_host.py``).
+"""
+
+import copy
+import csv
+import io
+import json
+from pathlib import Path
+from typing import Any
+
+import form_host
+import pytest
+import sheets
+from test_form_host import FakeWes, _request, serve, wes  # noqa: F401
+
+WORKFLOW = (
+    Path(__file__).resolve().parents[1]
+    / "examples"
+    / "workflows"
+    / "samplesheet-nextflow"
+)
+SCHEMA = json.loads((WORKFLOW / "ga4gh-io.schema.json").read_text("utf-8"))
+CSV = "text/csv"
+TSV = "text/tab-separated-values"
+ROW = {
+    "sample": "S1",
+    "fastq_1": "https://data.example.org/S1_1.fastq.gz",
+    "strandedness": "auto",
+}
+ALLOWED = ("https", "s3")
+
+
+def example_rows() -> list[dict[str, str]]:
+    """Read the rows of the checked-in sheet, empty cells as absent members.
+
+    Returns:
+        The rows.
+    """
+    text = (WORKFLOW / "samplesheet.csv").read_bytes().decode("utf-8")
+    return [
+        {name: cell for name, cell in row.items() if cell}
+        for row in csv.DictReader(io.StringIO(text, newline=""))
+    ]
+
+
+def sheet_schema(
+    columns: dict[str, Any],
+    *,
+    annotation: dict[str, Any] | None = None,
+    items: dict[str, Any] | None = None,
+    **extra: Any,
+) -> dict[str, Any]:
+    """Build an IO schema with one input, ``sheet``, a sample sheet.
+
+    Args:
+        columns: The ``properties`` of the rows.
+        annotation: Further members of ``x-ga4gh-file`` of the sheet.
+        items: Further keywords of the schema of the rows.
+        **extra: Further members of the IO schema, e.g., ``$defs`` (as
+            ``defs``).
+
+    Returns:
+        The schema.
+    """
+    schema: dict[str, Any] = copy.deepcopy(SCHEMA)
+    schema["properties"]["inputs"]["properties"] = {
+        "sheet": {
+            "type": "string",
+            "x-ga4gh-file": {"kind": "file", "mediaType": CSV, **(annotation or {})},
+            "x-ga4gh-tabular-schema": {
+                "type": "array",
+                "items": {"type": "object", "properties": columns, **(items or {})},
+            },
+        }
+    }
+    schema["properties"]["inputs"]["required"] = ["sheet"]
+    if "defs" in extra:
+        schema["$defs"] = extra["defs"]
+    return schema
+
+
+def build(
+    schema: dict[str, Any], values: Any
+) -> tuple[Any, list[sheets.Attachment], list[dict[str, str]]]:
+    """Build the run request for values, as the host does.
+
+    Args:
+        schema: IO schema.
+        values: Input values, with rows for sample sheets.
+
+    Returns:
+        The request, the attachments and the errors.
+    """
+    return form_host.build_request(schema, values, ALLOWED, "main.nf")
+
+
+# Writing
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        (0.0, "0"),
+        (-0.0, "0"),
+        (2.0, "2"),
+        (0.5, "0.5"),
+        (-1234.5, "-1234.5"),
+        (100.0, "100"),
+        (1e16, "10000000000000000"),
+        (1e20, "100000000000000000000"),
+        (1e21, "1e+21"),
+        (1.5e300, "1.5e+300"),
+        (1e-6, "0.000001"),
+        (-0.000001, "-0.000001"),
+        (1e-7, "1e-7"),
+        (1.25e-7, "1.25e-7"),
+        (5e-324, "5e-324"),
+        (333333333.33333329, "333333333.3333333"),
+    ],
+)
+def test_numbers_are_written_as_ecmascript_does(value: float, text: str) -> None:
+    """Test the serialisation of RFC 8785, Section 3.2.2.3."""
+    assert sheets.number_text(value) == text
+
+
+@pytest.mark.parametrize(
+    ("value", "column", "text"),
+    [
+        ("a b", {"type": "string"}, "a b"),
+        (" =1+1", {"type": "string"}, " =1+1"),
+        (None, {"type": ["string", "null"]}, ""),
+        (True, {"type": "boolean"}, "true"),
+        (False, {}, "false"),
+        (-12, {"type": "integer"}, "-12"),
+        (2.0, {"type": "integer"}, "2"),
+        (1e21, {"type": "integer"}, "1000000000000000000000"),
+        (12345678901234567890, {"type": ["integer", "null"]}, "12345678901234567890"),
+        (10**21, {"type": "number"}, "1e+21"),
+        (2, {}, "2"),
+    ],
+)
+def test_cells_follow_the_type(value: Any, column: Any, text: str) -> None:
+    """Test the text of a cell for each kind of value."""
+    assert sheets.cell_text(value, column, CSV) == text
+
+
+@pytest.mark.parametrize(
+    ("value", "media_type", "message"),
+    [
+        ([1], CSV, "one value"),
+        ({}, CSV, "one value"),
+        (float("inf"), CSV, "finite"),
+        (float("nan"), CSV, "finite"),
+        (10**400, CSV, "finite"),
+        ("a\tb", CSV, "control characters"),
+        ("a\0", CSV, "control characters"),
+        ("a\x7f", CSV, "control characters"),
+        ("a\tb", TSV, "tabs or line breaks"),
+        ("a\nb", TSV, "tabs or line breaks"),
+        ("\ud800", CSV, "Unicode"),
+    ],
+)
+def test_cells_that_no_file_can_hold(value: Any, media_type: str, message: str) -> None:
+    """Test that values that the dialect can't hold are rejected."""
+    with pytest.raises(ValueError, match=message):
+        sheets.cell_text(value, {}, media_type)
+
+
+def test_csv_is_quoted_only_where_needed() -> None:
+    """Test the CSV dialect: CRLF, doubled quotes, a header, all columns."""
+    columns: dict[str, Any] = {"a": {}, 'b"': {}}
+    rows = [
+        {'b"': 'x"y', "a": "1,2"},
+        {"a": "line\nbreak", "other": "not written"},
+        {"a": " =cmd|' /C calc'!A0"},
+    ]
+    text = sheets.write_sheet(columns, rows, CSV)
+    assert text == (
+        'a,"b"""\r\n"1,2","x""y"\r\n"line\nbreak",\r\n =cmd|\' /C calc\'!A0,\r\n'
+    )
+    # A reader gets the cells back
+    assert list(csv.reader(io.StringIO(text, newline="")))[1] == ["1,2", 'x"y']
+
+
+def test_tsv_is_never_quoted() -> None:
+    """Test the TSV dialect: tabs, LF and quotes as they are."""
+    text = sheets.write_sheet({"a": {}, "b": {}}, [{"a": 'x"', "b": "1,2"}], TSV)
+    assert text == 'a\tb\nx"\t1,2\n'
+
+
+def test_sheets_with_one_column() -> None:
+    """Test that an empty cell of the only column isn't an empty line."""
+    assert sheets.write_sheet({"a": {}}, [{}, {"a": "x"}], CSV) == 'a\r\n""\r\nx\r\n'
+    with pytest.raises(sheets.SheetError) as caught:
+        sheets.write_sheet({"a": {}}, [{"a": "x"}, {}], TSV)
+    assert [path for path, _ in caught.value.errors] == [(1, "a")]
+
+
+def test_every_bad_cell_is_reported() -> None:
+    """Test that errors name the row and the column, and header names count."""
+    with pytest.raises(sheets.SheetError) as caught:
+        sheets.write_sheet({"a": {}, "b": {}}, [{"a": "\0"}, {"b": []}], CSV)
+    assert [path for path, _ in caught.value.errors] == [(0, "a"), (1, "b")]
+    with pytest.raises(sheets.SheetError) as caught:
+        sheets.write_sheet({"a\tb": {}}, [], TSV)
+    assert [path for path, _ in caught.value.errors] == [()]
+
+
+# From the rows to the run request
+
+
+def test_rows_become_the_checked_in_sheet() -> None:
+    """Test that the rows of the example sheet are written byte for byte."""
+    request, attachments, errors = build(SCHEMA, {"input": example_rows()})
+    assert errors == []
+    assert request["workflow_params"] == {"input": "samplesheet.csv"}
+    (sheet,) = attachments
+    assert sheet.name == "samplesheet.csv"
+    assert sheet.media_type == "text/csv; charset=utf-8; header=present"
+    assert sheet.content.encode() == (WORKFLOW / "samplesheet.csv").read_bytes()
+
+
+def test_a_url_needs_no_attachment() -> None:
+    """Test that a URL of a sheet is passed on as any file reference."""
+    values = json.loads((WORKFLOW / "values.json").read_text("utf-8"))
+    request, attachments, errors = build(SCHEMA, values)
+    assert (request["workflow_params"], attachments, errors) == (values, [], [])
+
+
+def test_errors_name_row_and_column() -> None:
+    """Test the messages of wrong and missing cells, by row and column."""
+    rows = [
+        {**ROW, "sample": "S 1"},
+        {"sample": "S2", "fastq_1": "https://data.example.org/x.bam"},
+    ]
+    request, attachments, errors = build(SCHEMA, {"input": rows, "other": 1})
+    assert request is None
+    assert attachments == []
+    columns = SCHEMA["properties"]["inputs"]["properties"]["input"][
+        "x-ga4gh-tabular-schema"
+    ]["items"]["properties"]
+    assert errors[:3] == [
+        {
+            "pointer": "/input/0/sample",
+            "message": columns["sample"]["x-ga4gh-error-message"],
+        },
+        {"pointer": "/input/1/strandedness", "message": "A value is required."},
+        {
+            "pointer": "/input/1/fastq_1",
+            "message": columns["fastq_1"]["x-ga4gh-error-message"],
+        },
+    ]
+    # Errors of other inputs are reported with them
+    assert [error["pointer"] for error in errors[3:]] == [""]
+
+
+def test_message_of_the_rows_covers_missing_cells() -> None:
+    """Test that the message of the row schema wins for a missing cell."""
+    schema = sheet_schema(
+        {"a": {"type": "string"}, "b": {"type": "string"}},
+        items={"required": ["a", "b"], "x-ga4gh-error-message": "Fill in a and b"},
+    )
+    _, _, errors = build(schema, {"sheet": [{}]})
+    assert errors == [{"pointer": "/sheet/0", "message": "Fill in a and b"}]
+
+
+def test_missing_members_that_arent_columns_are_errors_of_the_row() -> None:
+    """Test that a required member without a column has no cell to point at."""
+    schema = sheet_schema({"a": {}}, items={"required": ["b"]})
+    _, _, errors = build(schema, {"sheet": [{"a": "x"}]})
+    assert [error["pointer"] for error in errors] == ["/sheet/0"]
+
+
+def test_no_rows_and_rows_that_arent_objects() -> None:
+    """Test failures of the table as a whole and of a row."""
+    _, _, errors = build(SCHEMA, {"input": []})
+    assert errors == [{"pointer": "/input", "message": "Give at least one row"}]
+    _, _, errors = build(SCHEMA, {"input": ["x"]})
+    assert [error["pointer"] for error in errors] == ["/input/0"]
+
+
+def test_empty_cells_count_as_missing() -> None:
+    """Test that an empty optional cell isn't checked as a file reference."""
+    row = {**ROW, "fastq_2": ""}
+    _, attachments, errors = build(SCHEMA, {"input": [row]})
+    assert errors == []
+    assert attachments[0].content.endswith("_1.fastq.gz,,auto\r\n")
+    # An empty required cell is a missing one
+    _, _, errors = build(SCHEMA, {"input": [{**ROW, "sample": ""}]})
+    assert errors == [{"pointer": "/input/0/sample", "message": "A value is required."}]
+
+
+@pytest.mark.parametrize(
+    ("url", "message"),
+    [
+        ("http://data.example.org/a.fq.gz", "schemes of this file reference"),
+        ("a.fq.gz", "absolute URIs"),
+        ("s3://bucket/a.fq.gz", "allow-list"),
+    ],
+)
+def test_file_references_in_cells_are_checked(url: str, message: str) -> None:
+    """Test the rules of file references that patterns don't express."""
+    _, _, errors = form_host.build_request(
+        SCHEMA, {"input": [{**ROW, "fastq_1": url}]}, ["https"], "main.nf"
+    )
+    assert [error["pointer"] for error in errors] == ["/input/0/fastq_1"]
+    assert message in errors[0]["message"]
+
+
+def test_paths_in_cells_are_rejected_without_schemes() -> None:
+    """Test that cells take absolute URIs only, also without ``schemes``."""
+    file = {"type": "string", "x-ga4gh-file": {"kind": "file"}}
+    schema = sheet_schema({"f": file, "u": {"anyOf": [file, {"type": "integer"}]}})
+    _, _, errors = build(schema, {"sheet": [{"f": "reads.bam", "u": 3}, {"u": "x"}]})
+    assert [error["pointer"] for error in errors] == ["/sheet/0/f", "/sheet/1/u"]
+    _, attachments, errors = build(schema, {"sheet": [{"f": "S3://b/x", "u": 3}]})
+    assert errors == []
+    assert attachments[0].content == "f,u\r\nS3://b/x,3\r\n"
+
+
+def test_cells_that_cant_be_written_are_errors() -> None:
+    """Test that errors of writing point at row and column too."""
+    schema = sheet_schema({"a": {}}, annotation={"mediaType": TSV})
+    _, _, errors = build(schema, {"sheet": [{"a": "x\ty"}]})
+    assert [error["pointer"] for error in errors] == ["/sheet/0/a"]
+    _, attachments, _ = build(schema, {"sheet": [{"a": "x"}]})
+    assert attachments[0].name == "samplesheet.tsv"
+    assert attachments[0].media_type == "text/tab-separated-values; charset=utf-8"
+
+
+def test_sheets_through_references_and_in_objects() -> None:
+    """Test sheets behind ``$ref``, in nested objects, and several of them."""
+    schema = sheet_schema({"n": {"$ref": "#/$defs/count"}})
+    inputs = schema["properties"]["inputs"]
+    sheet = inputs["properties"]["sheet"]
+    schema["$defs"] = {"count": {"type": "integer", "minimum": 1}, "sheet": sheet}
+    reference = {"$ref": "#/$defs/sheet"}
+    inputs["properties"] = {
+        "sheet": reference,
+        "group": {"type": "object", "properties": {"inner": reference}},
+        "loop": {"$ref": "#/properties/inputs/properties/loop"},
+    }
+    values = {
+        "sheet": [{"n": 1.0}],
+        "group": {"inner": [{"n": 2}], "extra": 1},
+    }
+    request, attachments, errors = build(schema, values)
+    assert errors == []
+    assert request["workflow_params"] == {
+        "sheet": "samplesheet.csv",
+        "group": {"inner": "samplesheet-2.csv", "extra": 1},
+    }
+    assert [(a.name, a.content) for a in attachments] == [
+        ("samplesheet.csv", "n\r\n1\r\n"),
+        ("samplesheet-2.csv", "n\r\n2\r\n"),
+    ]
+    _, _, errors = build(schema, {**values, "group": {"inner": [{"n": 0}]}})
+    assert [error["pointer"] for error in errors] == ["/group/inner/0/n"]
+    # The values given are left alone
+    assert values["sheet"] == [{"n": 1.0}]
+    # A reference that only refers to itself describes no sheet
+    assert form_host.attach_sheets(schema, {"loop": []}, ALLOWED)[0] == {"loop": []}
+
+
+@pytest.mark.parametrize(
+    ("annotation", "hint"),
+    [
+        ({"mediaType": "application/json"}, {}),
+        ({"compression": "gzip"}, {}),
+        ({"schemes": ["https"]}, {}),
+        ({}, {"type": "object"}),
+        ({}, {"items": {"type": "array"}}),
+        ({}, {"items": {"type": "object", "properties": {}}}),
+        ({}, {"items": {"type": "object", "properties": {"": {}}}}),
+        ({}, {"items": {"$ref": "#/$defs/row"}}),
+        ({}, {"items": True}),
+    ],
+)
+def test_rows_are_taken_only_for_sheets_the_rules_cover(
+    annotation: dict[str, Any], hint: dict[str, Any]
+) -> None:
+    """Test that rows for any other input fail as values of a string."""
+    schema = sheet_schema({"a": {}}, annotation=annotation)
+    sheet = schema["properties"]["inputs"]["properties"]["sheet"]
+    sheet["x-ga4gh-tabular-schema"].update(hint)
+    _, attachments, errors = build(schema, {"sheet": [{"a": "x"}]})
+    assert attachments == []
+    assert [error["pointer"] for error in errors] == ["/sheet"]
+    del sheet["x-ga4gh-tabular-schema"]
+    _, _, errors = build(schema, {"sheet": [{"a": "x"}]})
+    assert [error["pointer"] for error in errors] == ["/sheet"]
+
+
+def test_schemas_that_cant_be_used_are_errors() -> None:
+    """Test an unresolvable reference and a bad pattern in the hint."""
+    schema = sheet_schema({"a": {"$ref": "https://example.org/x.json"}})
+    _, _, errors = build(schema, {"sheet": [{"a": "x"}]})
+    assert "can't be resolved" in errors[0]["message"]
+    schema = sheet_schema({"a": {"pattern": "("}})
+    _, _, errors = build(schema, {"sheet": [{"a": "x"}]})
+    assert "regular expression" in errors[0]["message"]
+
+
+def test_values_that_arent_an_object_are_left_to_validation() -> None:
+    """Test that values of another type get the validator's error."""
+    _, _, errors = build(SCHEMA, [1])
+    assert [error["pointer"] for error in errors] == [""]
+
+
+# Over HTTP
+
+
+def test_host_shows_and_sends_the_attachment(wes: FakeWes) -> None:  # noqa: F811
+    """Test that the page gets the sheet, and the WES gets it as a file."""
+    rows = [{**ROW, "sample": "é"}]
+    schema = copy.deepcopy(SCHEMA)
+    hint = schema["properties"]["inputs"]["properties"]["input"][
+        "x-ga4gh-tabular-schema"
+    ]
+    del hint["items"]["properties"]["sample"]["pattern"]
+    content = (
+        "sample,fastq_1,fastq_2,strandedness\r\n"
+        "é,https://data.example.org/S1_1.fastq.gz,,auto\r\n"
+    )
+    shown = {
+        "name": "samplesheet.csv",
+        "media_type": "text/csv; charset=utf-8; header=present",
+        "content": content,
+    }
+    body = json.dumps({"input": rows}).encode()
+    with serve(schema, workflow_url="main.nf", wes_url=wes.url) as host:
+        status, _, response = _request(f"{host}/api/params", body, "POST")
+        assert status == 200
+        assert json.loads(response)["attachments"] == [shown]
+        assert wes.paths == []
+        status, _, response = _request(f"{host}/api/runs", body, "POST")
+        assert status == 200
+        assert json.loads(response)["attachments"] == [shown]
+        assert json.loads(response)["run_id"] == "run-1"
+        bad = json.dumps({"input": [{}]}).encode()
+        status, _, response = _request(f"{host}/api/runs", bad, "POST")
+        assert status == 400
+        assert "attachments" not in json.loads(response)
+    assert json.loads(wes.fields["workflow_params"]) == {"input": "samplesheet.csv"}
+    assert wes.files == [
+        (
+            "workflow_attachment",
+            "samplesheet.csv",
+            "text/csv; charset=utf-8; header=present",
+            content.encode("utf-8"),
+        )
+    ]

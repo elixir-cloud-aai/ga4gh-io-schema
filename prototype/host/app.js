@@ -16,6 +16,7 @@ setUpTabs(document.querySelector('[role="tablist"]'));
 
 const form = document.querySelector("io-schema-form");
 const result = document.querySelector("#request");
+const attachments = document.querySelector("#attachments");
 const submit = document.querySelector("#submit-run");
 const run = document.querySelector("#run");
 const status = document.querySelector("#wes");
@@ -84,10 +85,26 @@ async function post(path, body) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    return await answer.json();
+    const reply = await answer.json();
+    // Refused as a whole, e.g., too large
+    return reply.msg ? { errors: [{ pointer: "", message: reply.msg }] } : reply;
   } catch (error) {
     return { errors: [{ pointer: "", message: `The host failed: ${error}` }] };
   }
+}
+
+// Shows the files that are attached to the run request (`workflow_attachment`).
+// Their content is what the user entered: set as text, never as HTML
+function showAttachments(files) {
+  attachments.replaceChildren(
+    ...files.flatMap((file) => {
+      const name = document.createElement("h3");
+      name.textContent = `Attachment: ${file.name}`;
+      const content = document.createElement("pre");
+      content.textContent = file.content;
+      return [name, content];
+    }),
+  );
 }
 
 form.addEventListener("io-schema-form-submit", async (event) => {
@@ -97,6 +114,7 @@ form.addEventListener("io-schema-form-submit", async (event) => {
   result.textContent = body.run_request
     ? JSON.stringify(body.run_request, null, 2)
     : "(none: the values have errors)";
+  showAttachments(body.attachments ?? []);
   submit.hidden = !(config.wes && values);
   run.textContent = "";
 });

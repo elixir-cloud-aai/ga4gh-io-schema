@@ -108,6 +108,12 @@ h2 {
   font-size: 1.25rem;
 }
 
+h3 {
+  font-size: 1rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 /* Header: name of the demo and the workflow picker */
 
 .masthead {
@@ -269,6 +275,11 @@ main {
   .request pre {
     max-height: max(12rem, calc(100vh - 16rem));
     overflow: auto;
+  }
+
+  /* With an attached file, the request and the file share the height */
+  .request:has(#attachments > pre) pre {
+    max-height: max(8rem, calc(50vh - 10rem));
   }
 }
 
@@ -462,6 +473,51 @@ input[type="color"] {
   width: 6.5rem;
 }
 
+/* A sample sheet: its URL, or a table to fill in, which scrolls sideways */
+.source {
+  margin-bottom: 0.625rem;
+}
+
+.scroller {
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 2px);
+  margin-bottom: 0.625rem;
+  overflow-x: auto;
+}
+
+.sheet table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.sheet :is(th, td) {
+  border-bottom: 1px solid var(--border);
+  padding: 0.5rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.sheet tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.sheet thead th:not(:first-child) {
+  min-width: 13rem;
+}
+
+.sheet .description {
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+.sheet .error {
+  font-size: 0.875rem;
+}
+
+.sheet tbody th {
+  padding-top: 1.0625rem;
+}
+
 input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]):focus,
 select:focus,
 textarea:focus {
@@ -480,9 +536,15 @@ textarea:focus {
   box-shadow: 0 0 0 1px var(--error);
 }
 
+.sheet [aria-invalid]:not([type="checkbox"]) {
+  border-color: var(--error);
+  box-shadow: 0 0 0 1px var(--error);
+}
+
 /* Radio buttons and checkboxes have no border of their own: an outline
    marks them; an object with an error of its own gets a red frame */
-.field:has(> .error:not(:empty)) > :is([role="radiogroup"], input[type="checkbox"]) {
+.field:has(> .error:not(:empty)) > :is([role="radiogroup"]:not(.source), input[type="checkbox"]),
+.sheet [aria-invalid][type="checkbox"] {
   border-radius: 4px;
   outline: 2px solid var(--error);
   outline-offset: 4px;
@@ -523,6 +585,18 @@ button {
 
 button:hover {
   background: var(--primary-hover);
+}
+
+button.secondary {
+  background: transparent;
+  border-color: var(--control-border);
+  color: var(--primary);
+  padding: 0.5rem 0.75rem;
+}
+
+button.secondary:hover {
+  background: var(--code-bg);
+  color: var(--primary-hover);
 }
 
 button:disabled {
@@ -586,7 +660,8 @@ pre {
   }
 
   .field:has(> .error:not(:empty)) > :is(input:not([type="checkbox"]), select, textarea),
-  .field:has(> .error:not(:empty)) > .slider > input:not([type="range"]) {
+  .field:has(> .error:not(:empty)) > .slider > input:not([type="range"]),
+  .sheet [aria-invalid]:not([type="checkbox"]) {
     border-style: double;
     border-width: 3px;
   }

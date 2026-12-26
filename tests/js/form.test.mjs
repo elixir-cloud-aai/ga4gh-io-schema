@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import {
+  cellForError,
   controlOf,
   describeFields,
   dropUntouched,
@@ -274,4 +275,134 @@ describe("review cases", () => {
 
 test("pointers escape special characters", () => {
   assert.equal(pointerOf(["a/b", "c~d", 0]), "/a~1b/c~0d/0");
+});
+
+describe("sample sheets", () => {
+  const SHEET = readJson(
+    new URL("../../examples/workflows/samplesheet-nextflow/ga4gh-io.schema.json", import.meta.url),
+  );
+  const [input] = describeFields(SHEET, SHEET.properties.inputs);
+
+  /**
+   * Describe a sample sheet with the given schema parts.
+   *
+   * @param {object} columns The `properties` of the rows.
+   * @param {object} [file] Further members of `x-ga4gh-file`.
+   * @param {object} [hint] Further keywords of the hint.
+   * @returns {object} The field.
+   */
+  function sheet(columns, file = {}, hint = {}) {
+    const root = {
+      $defs: { n: { type: "integer" }, row: { type: "object", properties: { a: { type: "string" } } } },
+      properties: {
+        inputs: {
+          properties: {
+            sheet: {
+              type: "string",
+              "x-ga4gh-file": { kind: "file", mediaType: "text/csv", ...file },
+              "x-ga4gh-tabular-schema": {
+                type: "array",
+                items: { type: "object", properties: columns },
+                ...hint,
+              },
+            },
+          },
+        },
+      },
+    };
+    return describeFields(root, root.properties.inputs)[0];
+  }
+
+  test("get one column per property, with the form's controls", () => {
+    assert.equal(input.control, "file");
+    assert.deepEqual(
+      input.table.columns.map(({ name, label, control, required }) => ({ name, label, control, required })),
+      [
+        { name: "sample", label: "Sample", control: "text", required: true },
+        { name: "fastq_1", label: "Reads 1", control: "file", required: true },
+        { name: "fastq_2", label: "Reads 2", control: "file", required: false },
+        { name: "strandedness", label: "Strandedness", control: "select", required: true },
+      ],
+    );
+  });
+
+  test("get compact controls in cells", () => {
+    const { columns } = sheet({
+      radio: { enum: ["a", "b"], "x-ga4gh-ui-widget": "radio" },
+      slider: { type: "integer", minimum: 0, maximum: 9, "x-ga4gh-ui-widget": "slider" },
+      colour: { type: "string", "x-ga4gh-ui-widget": "color-picker" },
+      n: { $ref: "#/$defs/n" },
+      flag: { type: "boolean" },
+      on: { type: "boolean", default: true },
+      day: { type: "string", format: "date" },
+    }).table;
+    assert.deepEqual(
+      columns.map((column) => column.control),
+      ["select", "number", "text", "number", "boolean-select", "checkbox", "date"],
+    );
+  });
+
+  test("turn the cells into typed rows, without empty cells", () => {
+    const raw = [
+      ["S1", "https://example.org/1.fq.gz", "", "0"],
+      ["", "", "", ""],
+      ["S2", "x", "y", "3"],
+    ];
+    assert.deepEqual(parseValue(input, raw), [
+      { sample: "S1", fastq_1: "https://example.org/1.fq.gz", strandedness: "auto" },
+      {},
+      { sample: "S2", fastq_1: "x", fastq_2: "y", strandedness: "unstranded" },
+    ]);
+    assert.deepEqual(parseValue(input, []), []);
+    // A URL stays a URL
+    assert.equal(parseValue(input, "https://example.org/s.csv"), "https://example.org/s.csv");
+    const typed = sheet({ n: { type: "integer" }, flag: { type: "boolean", default: false } });
+    assert.deepEqual(parseValue(typed, [["2", false], ["two", true]]), [
+      { n: 2, flag: false },
+      { n: "two", flag: true },
+    ]);
+  });
+
+  test("keep columns with special names", () => {
+    const columns = JSON.parse('{"__proto__": {"type": "string"}, "a/b": {"type": "string"}}');
+    const field = sheet(columns);
+    assert.equal(JSON.stringify(parseValue(field, [["x", "y"]])), '[{"__proto__":"x","a/b":"y"}]');
+    assert.deepEqual(cellForError(field, "/sheet/0/a~1b"), { row: 0, column: 1 });
+  });
+
+  test("find the cell of an error", () => {
+    assert.deepEqual(cellForError(input, "/input/0/sample"), { row: 0, column: 0 });
+    assert.deepEqual(cellForError(input, "/input/12/strandedness"), { row: 12, column: 3 });
+    // A row as a whole, or a member that is no column
+    assert.deepEqual(cellForError(input, "/input/1"), { row: 1, column: -1 });
+    assert.deepEqual(cellForError(input, "/input/1/other"), { row: 1, column: -1 });
+    // The sheet as a whole, and inputs without a table
+    assert.equal(cellForError(input, "/input"), undefined);
+    assert.equal(cellForError({ ...input, table: undefined }, "/input/0/sample"), undefined);
+  });
+
+  test("are offered only where the profile says how to write them", () => {
+    const text = { a: { type: "string" } };
+    assert.ok(sheet(text).table);
+    assert.ok(sheet(text, { mediaType: "text/tab-separated-values" }).table);
+    const others = [
+      sheet(text, { mediaType: "application/json" }),
+      sheet(text, { mediaType: undefined }),
+      sheet(text, { kind: "directory" }),
+      sheet(text, { compression: "gzip" }),
+      sheet(text, { schemes: ["https"] }),
+      sheet({}),
+      sheet({ "": { type: "string" } }),
+      sheet(text, {}, { type: "object" }),
+      sheet(text, {}, { items: { $ref: "#/$defs/row" } }),
+      sheet(text, {}, { items: { type: "array" } }),
+      sheet(text, {}, { items: undefined }),
+      // Cells hold one value
+      sheet({ list: { type: "array", items: { type: "string" } } }),
+      sheet({ any: {} }),
+    ];
+    for (const field of others) assert.equal(field.table, undefined);
+    const plain = describeFields({}, { properties: { f: { type: "string", "x-ga4gh-file": { kind: "file" } } } });
+    assert.equal(plain[0].table, undefined);
+  });
 });
