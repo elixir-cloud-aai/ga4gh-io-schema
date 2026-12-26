@@ -18,9 +18,157 @@ Workflows heavily rely on tabular data (e.g., CSV sample sheets). The profile ha
 
 Per the JSON Schema specification, standard client libraries ignore `x-` annotations because they are unrecognized extension keywords. A platform that wants to check a file against the hint needs a parser of its own.
 
-Here, the roles of the client side and the server side have to be kept apart to preserve cloud data sovereignty. Forcing a generic web UI to download a massive, potentially sensitive patient sample sheet (e.g., fetched via a DRS URI) directly into the user's browser just to run client-side validation violates the data perimeter. Instead, UIs can use the `x-ga4gh-tabular-schema` as a *hint* to auto-generate an interactive spreadsheet grid for the user to fill out *before* saving it to the cloud. A server MAY check the file before it starts the run. This is optional, and reading the file makes the server a data accessor, with the user's delegated credentials and within the data's access conditions (see [Validation of data files on the server](../security.md#validation-of-data-files-on-the-server)).
+Here, the roles of the client side and the server side have to be kept apart to preserve cloud data sovereignty. Forcing a generic web UI to download a massive, potentially sensitive patient sample sheet (for example, fetched via a DRS URI) directly into the user's browser just to run client-side validation violates the data perimeter. Instead, UIs can use the `x-ga4gh-tabular-schema` as a *hint* to auto-generate an interactive spreadsheet grid for the user to fill out *before* saving it to the cloud. A server MAY check the file before it starts the run. This is optional, and reading the file makes the server a data accessor, with the user's delegated credentials and within the data's access conditions (see [Validation of data files on the server](../security.md#validation-of-data-files-on-the-server)). How a client writes the file from the rows is described in [Writing tabular files](#writing-tabular-files).
 
 See also [Security considerations](../security.md).
+
+### Writing tabular files
+
+A client that lets users enter the rows of a tabular file against
+`x-ga4gh-tabular-schema` (for example, in a spreadsheet grid) and writes the
+file for the run SHOULD write it as this section describes, so that two
+clients that write the same rows produce the same file, and the workflow
+reads it the same way. While the keyword is experimental, these are
+recommendations: the conformance suite doesn't test them, and a later
+version that adds validation of tabular files (see
+[Roadmap](../roadmap.md#deferred)) may make them requirements, with test
+vectors. Reading and validating tabular files is not covered here.
+
+**Shape.** The rules apply to a hint that describes the rows as an array of
+objects: `"type": "array"` with `items` an object schema whose `properties`
+are written in place (not through `$ref` or applicators such as `allOf`) and
+name at least one column, none of them empty (`""`), on a file reference whose `mediaType` is `text/csv` or
+`text/tab-separated-values`. Clients SHOULD NOT offer to write files for
+other hints or other media types, whose columns or dialect these rules don't
+define. If the file reference has `compression`, the client compresses the
+written file accordingly, or doesn't offer to write it.
+
+**Rows.** The rows are an array of objects, one per row, in the order in
+which the user entered them, with typed JSON values (for example, the number
+`2`, not the string `"2"`). Clients SHOULD validate the rows against the
+hint (with the semantics of [Dialect and validation of
+values](meta-schema.md#dialect-and-validation-of-values)) before they write
+the file, with the limits of [Regular expressions and size
+limits](../security.md#regular-expressions-and-size-limits) for the patterns
+of the hint, and SHOULD NOT write rows that fail. This checks what the user
+entered in the client; it doesn't download or read a file (see [Tabular data
+and cloud sovereignty](#tabular-data-and-cloud-sovereignty)).
+
+**Columns and their order.** The columns are the names of `properties` of
+`items`, all of them, required or not, in the order in which they are
+written in the schema document; members of a row that `properties` doesn't
+name (for example, allowed by `additionalProperties` or `patternProperties`)
+are not written. JSON gives the order of object members no meaning ([RFC
+8259, Section 4](https://www.rfc-editor.org/rfc/rfc8259#section-4)), so
+clients SHOULD read the schema document with a parser that keeps the order
+of members as written. JavaScript's `JSON.parse` keeps it, except for names
+that are array indices (for example, `"1"`), which come first, in ascending
+order ([ECMA-262,
+OrdinaryOwnPropertyKeys](https://tc39.es/ecma262/#sec-ordinaryownpropertykeys));
+authors SHOULD NOT use such names as columns. The order matters to readers
+that match columns by position, such as [Frictionless Table
+Schema](https://datapackage.org/standard/table-schema/) with its default
+`fieldsMatch` of `exact`, whose `fields` is an ordered array; nf-schema
+matches columns by their header and uses the order of `properties` as
+written for the order of the fields that `samplesheetToList` returns
+([nf-schema:
+samplesheetToList](https://nextflow-io.github.io/nf-schema/latest/samplesheets/samplesheetToList/),
+[sample sheet schema
+specification](https://nextflow-io.github.io/nf-schema/latest/nextflow_schema/sample_sheet_schema_specification/)).
+
+**Header.** The first line of the file is a header with the names of the
+columns, exactly as in `properties`, in the order of the columns. Every
+record has one field per column.
+
+**Dialect.** By the `mediaType` of the file reference:
+
+| `mediaType` | Delimiter | Line breaks | Quoting |
+| ----- | ----- | ----- | ----- |
+| `text/csv` | `,` | CRLF after every record, the last one too | A field that contains a comma, a double quote, CR or LF is enclosed in double quotes, and each double quote in it is doubled; other fields are not enclosed, except an empty field that is the only field of its record, written as `""` |
+| `text/tab-separated-values` | tab | LF after every record, the last one too | None: a field can't contain a tab, CR or LF |
+
+The CSV dialect is that of [RFC 4180, Section
+2](https://www.rfc-editor.org/rfc/rfc4180#section-2) with the header
+present, and matches the defaults of [Frictionless Table
+Dialect](https://datapackage.org/standard/table-dialect/) (`,`, `\r\n`, `"`
+with doubled quotes, a header row). The TSV dialect is based on the [IANA
+registration of
+`text/tab-separated-values`](https://www.iana.org/assignments/media-types/text/tab-separated-values),
+which has the field names on the first line, separates fields with tabs and
+doesn't allow tabs in fields. The profile departs from it where the
+registration is silent or narrower: LF line breaks and no quoting are this
+profile's choices (the registration names no line break and no quoting); and
+empty fields, files with one column and files with a header only are
+allowed, which the grammar of the registration (`field ::= [character]+`, at
+least two fields per record and one record) doesn't allow. In both dialects,
+a row of a file with one column whose cell is empty would be an empty line,
+which readers may skip: in CSV, the client writes that field as `""`; in
+TSV, it can't, and SHOULD reject such a row. A client SHOULD NOT write a TSV
+file in which a header name or a cell contains a tab, CR or LF, which would
+split the field or the record; it rejects the value instead, as a failure of
+the row, so that the user can correct it. In both dialects, clients SHOULD
+reject header names and cells with other control characters (U+0000 to
+U+001F, except CR and LF in CSV, and U+007F), which readers handle
+differently. The file is UTF-8, without a byte order mark: the grammar of
+RFC 4180 has ASCII characters only, and its `charset` parameter allows
+other character sets. Where the client declares the media type of the file (for
+example, in `Content-Type` when it uploads the file), it uses `text/csv;
+charset=utf-8; header=present` or `text/tab-separated-values;
+charset=utf-8`.
+
+**Cells.** Each cell holds the value of its column in that row:
+
+| Value | Cell |
+| ----- | ----- |
+| string | the string as it is, encoded by the dialect |
+| integer | decimal digits, with a leading `-` if negative, without `+`, leading zeros, fraction or exponent (for example, `-12`) |
+| number | the number as [RFC 8785, Section 3.2.2.3](https://www.rfc-editor.org/rfc/rfc8785#section-3.2.2.3) serialises it (the shortest form that reads back as the same IEEE 754 double, as ECMAScript writes numbers), so that clients write the same text (for example, `0.5`, `1e+21`, `-0.000001`, `1e-7`); a number that is an integer is written as one (`2`, not `2.0`) |
+| boolean | `true` or `false`, in lowercase |
+| `null`, or a member that the row doesn't have | an empty cell |
+| array or object | none: the row is rejected |
+
+An empty cell can't be told apart from an empty string, a `null` and a
+missing member: readers such as Table Schema read it as missing by default
+(`missingValues` of `[""]`). Authors SHOULD therefore give the columns of
+the hint scalar types (`string`, `integer`, `number` or `boolean`), SHOULD
+NOT allow `null` in columns, and SHOULD NOT rely on the difference between
+an empty string and an absent value. File references in cells are absolute
+URIs, as [File references in tabular
+files](files.md#file-references-in-tabular-files) requires.
+
+Clients write cells as they are, also those that start with `=`, `+`, `-`
+or `@`: changing them (for example, with a leading `'`) would change the
+data that the workflow reads. Spreadsheet software may run such cells as
+formulas when a person opens the file, so clients that offer the written
+file for download SHOULD warn that it is meant for the workflow and may
+contain formulas.
+
+**Delivery.** The written file reaches the run in one of two ways, without a
+change of WES:
+
+* **As an attachment:** the client attaches the file to the run request
+  (`workflow_attachment` of the WES `RunRequest`, see [Run
+  requests](engine-bindings.md#run-requests)) and sets the input to its
+  relative path (for example, `samplesheet.csv`), which refers to that
+  attachment (see [Values](files.md#values)). This works only if the file
+  reference has no `schemes`, which would allow absolute URIs only, and only
+  with a WES server that takes attachments and passes them to the engine:
+  some servers drop attachments or take only workflow files, and servers
+  limit the size of requests, so large sheets may not fit. The WES API
+  doesn't tell clients whether a server takes attachments, so clients learn
+  it from their configuration, as for workflow URLs (see [Can the WES fetch
+  the workflow?](../adoption/wes.md#can-the-wes-fetch-the-workflow)).
+* **By upload:** the client stores the file where the deployment allows it
+  (for example, an object store or a DRS server) and sets the input to its
+  absolute URI, with a scheme in `schemes` of the file reference, if it has
+  `schemes`, and on the deployment's allow-list. The URI SHOULD be unique to
+  the submission and not be overwritten until the run has staged the file
+  (for example, a new object name per run, or a DRS object, which doesn't
+  change), so that a later upload can't replace the rows of an earlier run.
+
+Either way, the input value is checked as any other file reference value
+(see [Values](files.md#values)), and the file references in the rows stay
+absolute URIs, which the execution side checks after staging the sheet.
 
 ### The `x-ga4gh-*` vocabulary
 

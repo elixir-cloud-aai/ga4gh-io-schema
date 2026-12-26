@@ -119,7 +119,7 @@ Since [galaxyproject/galaxy#23105](https://github.com/galaxyproject/galaxy/pull/
 [Table Schema](https://datapackage.org/standard/table-schema/) (Data Package v2) describes the columns of tabular data, with field types (e.g., `integer`, `date`, `boolean`) and constraints (e.g., `required`, `unique`, `minimum`, `pattern`, `enum`), and [Table Dialect](https://datapackage.org/standard/table-dialect/) describes delimiters, headers and quoting.
 
 - **Overlap:** The profile's `x-ga4gh-tabular-schema` describes the rows of sample sheets.
-- **Relation: adopt by reference (deferred).** Validating tabular files needs the rules that Table Schema and Table Dialect already define (how text cells become typed values, empty cells, dialects). Version 0.3.0 keeps `x-ga4gh-tabular-schema` as an experimental hint for forms and defers validation of tabular files (see [Roadmap](roadmap.md#deferred)); if it is added, it should reference Table Schema rather than reinvent it.
+- **Relation: adopt by reference (deferred).** Validating tabular files needs the rules that Table Schema and Table Dialect already define (how text cells become typed values, empty cells, dialects). Version 0.3.0 keeps `x-ga4gh-tabular-schema` as an experimental hint for forms and defers validation of tabular files (see [Roadmap](roadmap.md#deferred)); if it is added, it should reference Table Schema rather than reinvent it. [Writing tabular files](specification/keywords.md#writing-tabular-files) already writes CSV in the default dialect of Table Dialect and keeps the columns in the order of `properties`, so that a later Table Schema with ordered `fields` can describe the same files.
 
 ## Croissant
 
