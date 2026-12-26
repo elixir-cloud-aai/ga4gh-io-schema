@@ -144,9 +144,9 @@ change of WES:
   limit the size of requests, so large sheets may not fit. The WES API
   doesn't tell clients whether a server takes attachments, so clients learn
   it from their configuration, as for workflow URLs (see [Can the WES fetch
-  the workflow?](../adoption/wes.md#can-the-wes-fetch-the-workflow)). * **By
-  upload:** the client stores the file where the deployment allows it (for
-  example, an object store or a DRS server) and sets the input to its
+  the workflow?](../adoption/wes.md#can-the-wes-fetch-the-workflow)).
+* **By upload:** the client stores the file where the deployment allows it
+  (for example, an object store or a DRS server) and sets the input to its
   absolute URI, with a scheme in `schemes` of the file reference, if it has
   `schemes`, and on the deployment's allow-list.
 

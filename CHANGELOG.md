@@ -48,7 +48,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   no arrays or objects; delivered as a WES attachment with a relative path
   or uploaded and given by its URI. Recommendations (SHOULD) while the
   keyword is experimental, also as requirement 7 of the form renderer
-  class; the meta-schema is unchanged and validation of tabular files
+  class and requirement 8 of the request builder class; the meta-schema is unchanged and validation of tabular files
   stays deferred. (#155)
 
 ### Fixed

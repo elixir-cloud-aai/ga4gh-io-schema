@@ -182,8 +182,7 @@ applies the meta-schema accepts `missing-schema`.
    example, in a spreadsheet grid) SHOULD write it as defined in
    [Writing tabular files](keywords.md#writing-tabular-files): the columns
    in the order of `properties`, a header, the dialect of the `mediaType`
-   and the cells as defined there. A request builder that submits such a
-   file delivers it as described there (as an attachment or by upload).
+   and the cells as defined there.
 
 ### Request builder
 
@@ -216,6 +215,12 @@ applies the meta-schema accepts `missing-schema`.
    [test vectors](engine-bindings.md#test-vectors): the `workflow_params`
    of every `wes-params` case, and the decision of every `file-values`
    case.
+8. While `x-ga4gh-tabular-schema` is experimental, a request builder that
+   submits a tabular file written from rows (see
+   [Form renderer](#form-renderer), requirement 7) SHOULD deliver it as
+   described in [Writing tabular files](keywords.md#writing-tabular-files):
+   as an attachment with a relative path, or uploaded and given by its
+   absolute URI.
 
 ### Output normaliser
 
