@@ -135,7 +135,44 @@ expects (names qualified with the workflow name), and the schema gives
 The user never chooses a workflow type or writes engine parameters, and
 the portal has no code for this workflow or for WDL.
 
-### 4. Send it to a WES (optional)
+### 4. Fill in a sample sheet
+
+![The form of the sample-sheet workflow with two rows filled in, and next
+to it the run request and the attached CSV
+file.](../assets/prototype/samplesheet.png)
+
+Pick "Sample sheet 1.0.0 (NFL)". Its input is a CSV file whose columns the
+schema describes with `x-ga4gh-tabular-schema`, so the form offers two ways
+to give it: "Enter a URL", as for any file, or "Fill in a table". Choose the
+table and enter a row, for example, `S1`, `https://data.example.org/S1_1.fastq.gz`,
+nothing for the second reads, and `auto`. "Add row" and "Remove" change the
+number of rows. A wrong cell shows the schema's message for its column: try
+`S 1` as the sample. Then submit: the run request has the relative path of
+the sheet, and the panel shows the file under it, as the run would get it:
+
+```json
+{"input": "samplesheet.csv"}
+```
+
+```csv
+sample,fastq_1,fastq_2,strandedness
+S1,https://data.example.org/S1_1.fastq.gz,,auto
+```
+
+**What it shows:** one hint in the schema is enough for a grid with the
+right columns, controls and messages, and for the file that the workflow
+reads, written by the [rules of the
+profile](../specification/keywords.md#writing-tabular-files): no spreadsheet
+program, and no upload before the run. The hint stays a hint: these checks
+are a convenience of the client, and don't replace those of the execution
+side, which has to check the [file references in the
+rows](../specification/files.md#file-references-in-tabular-files).
+
+Don't enter sensitive data: the cells are part of the request, and a WES
+keeps them where it keeps its requests (see [Known
+limits](form.md#known-limits) of the form).
+
+### 5. Send it to a WES (optional)
 
 With `WES_URL` set (see below), a button "Send to WES" appears under a
 valid run request, in its panel. The host posts the request to
@@ -143,7 +180,10 @@ valid run request, in its panel. The host posts the request to
 `WES_URL`, nothing is ever sent; the banner under the header says so.
 
 **What it shows:** the request is a plain WES `RunRequest`; any WES that
-can fetch the `workflow_url` can run it.
+can fetch the `workflow_url` can run it. A sheet that you filled in goes
+along as `workflow_attachment`, so that run also needs a WES that passes
+attachments to the engine; some servers drop them, for example, Conquest
+([anuragxxd/conquest#21](https://github.com/anuragxxd/conquest/issues/21)).
 
 ### Point it at a real TRS or WES
 
@@ -222,8 +262,8 @@ CI's job "End-to-end test" starts the stack and runs
 `tests/test_prototype_e2e.py`, which takes the path above twice: over the
 host's HTTP API, as the page does, and in a browser (Chromium, driven by
 Playwright), as a user does; it also gets the run requests of the seeded
-workflows, and edits a schema of the checkout while the stack runs (and
-restores it). Locally:
+workflows, fills in the sample sheet as a table, and edits a schema of the
+checkout while the stack runs (and restores it). Locally:
 
 ```bash
 pip install -e ".[e2e]"

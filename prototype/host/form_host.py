@@ -11,7 +11,9 @@ sends the values that the user enters; the host validates them against
 ``inputs`` with the Python validator, with the messages of
 ``x-ga4gh-error-message`` (see "Error messages" in
 ``docs/specification/keywords.md``), and turns valid values into a WES run
-request with :func:`ga4gh_io_schema.wes.build_run_request`. It shows the
+request with :func:`ga4gh_io_schema.wes.build_run_request`. Rows that the
+user enters for a sample sheet (``x-ga4gh-tabular-schema``) become a file
+attached to the request (see :func:`attach_sheets`). It shows the
 request; only if it is given the URL of a WES, it also submits it there on
 request and shows the run id and state. A bearer token for the WES, if it
 needs one, comes from the environment (``WES_TOKEN``, or a file named by
@@ -44,6 +46,7 @@ from jsonschema.validators import Draft202012Validator
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
+from sheets import MEDIA_TYPES, Attachment, SheetError, write_sheet
 
 from ga4gh_io_schema.patterns import PatternError, ValuesValidator, search
 from ga4gh_io_schema.trs import find_primary_descriptor_path, find_schema_file
@@ -53,6 +56,7 @@ from ga4gh_io_schema.wes import (
     FORBIDDEN_SCHEMES,
     TranslationError,
     build_run_request,
+    check_file_value,
     trs_descriptor_url,
 )
 from ga4gh_io_schema.workflow import check_workflow
@@ -69,7 +73,7 @@ STATIC = {
     "/io-schema-form.js": ("io-schema-form.js", "text/javascript; charset=utf-8"),
     "/tabs.js": ("tabs.js", "text/javascript; charset=utf-8"),
 }
-#: Largest request body that the host reads, in bytes.
+#: Largest request body that the host reads, in bytes; also in ``app.js``.
 MAX_BODY = 1024 * 1024
 #: Largest answer of a TRS or WES that the host reads, in bytes.
 MAX_ANSWER = 16 * 1024 * 1024
@@ -83,6 +87,10 @@ IN_PLACE_LISTS = ("allOf", "anyOf", "oneOf")
 
 #: Name of the IO schema file next to the primary descriptor in TRS.
 SCHEMA_NAME = "ga4gh-io.schema.json"
+#: Error of an empty cell in a required column of a sample sheet.
+CELL_REQUIRED = "A value is required."
+#: Error of a cell whose column has a reference that the host doesn't follow.
+DYNAMIC_REFERENCE = "The schema uses '$dynamicRef', which the host doesn't support."
 #: Error of a request for the schema when no workflow is picked.
 PICK_A_WORKFLOW = "Pick a workflow: the host serves no default schema."
 #: Names of the host in requests that are accepted, besides its address.
@@ -385,11 +393,8 @@ def check_values(
     """
     try:
         errors = validation_errors(schema, values)
-    except Unresolvable as exc:
-        message = f"The schema references '{exc.ref}', which can't be resolved."
-        return None, [{"pointer": "", "message": message}]
-    except PatternError as exc:
-        return None, [{"pointer": "", "message": str(exc)}]
+    except (Unresolvable, PatternError) as exc:
+        return None, [_schema_failure(exc)]
     if errors:
         return None, errors
     if url is None:
@@ -403,14 +408,303 @@ def check_values(
     return request, []
 
 
+def build_request(
+    schema: dict[str, Any],
+    values: Any,
+    allowed_schemes: Iterable[str] = DEFAULT_ALLOWED_SCHEMES,
+    url: str | None = None,
+) -> tuple[dict[str, Any] | None, list[Attachment], list[dict[str, str]]]:
+    """Turn input values, with rows of sample sheets, into a run request.
+
+    Args:
+        schema: IO schema, valid against the profile.
+        values: Input values from the form; a sample sheet is either a file
+            reference or its rows (see :func:`attach_sheets`).
+        allowed_schemes: URI schemes of the deployment's allow-list.
+        url: The ``workflow_url`` of the request (see :func:`workflow_url`).
+
+    Returns:
+        The run request, the files to attach to it, and no errors; or
+        ``None``, no files, and the errors of the sheets and of the other
+        values (see :func:`check_values`).
+    """
+    allowed = tuple(allowed_schemes)
+    try:
+        values, attachments, errors = attach_sheets(schema, values, allowed)
+    except (Unresolvable, PatternError) as exc:
+        return None, [], [_schema_failure(exc)]
+    request, others = check_values(schema, values, allowed, url)
+    errors = errors + others
+    return (None, [], errors) if errors else (request, attachments, [])
+
+
+def _schema_failure(exc: Exception) -> dict[str, str]:
+    """Describe a schema that values can't be validated against.
+
+    Args:
+        exc: An ``Unresolvable`` reference or a ``PatternError``.
+
+    Returns:
+        The error of the request as a whole.
+    """
+    message = str(exc)
+    if isinstance(exc, Unresolvable):
+        message = f"The schema references '{exc.ref}', which can't be resolved."
+    return {"pointer": "", "message": message}
+
+
+def attach_sheets(
+    schema: dict[str, Any], values: Any, allowed_schemes: Iterable[str]
+) -> tuple[Any, list[Attachment], list[dict[str, str]]]:
+    """Write the rows of sample sheets to files, and refer to the files.
+
+    A sample sheet is an input that "Writing tabular files" in
+    ``docs/specification/keywords.md`` covers (see :func:`_sheet`). Where
+    the values have rows (an array) for it, the rows are checked and written,
+    and the relative path of the file takes their place. File names come from
+    here, never from the schema or the user. Rows anywhere else are left
+    as they are, for validation to reject.
+
+    Args:
+        schema: IO schema, valid against the profile.
+        values: Input values from the form.
+        allowed_schemes: URI schemes of the deployment's allow-list.
+
+    Returns:
+        The values with paths for rows, the files, and the errors of the
+        rows, whose ``pointer`` names the row and the column.
+
+    Raises:
+        referencing.exceptions.Unresolvable: If a reference of the schema
+            can't be resolved from the schema itself.
+        PatternError: If a pattern isn't a valid regular expression.
+    """
+    _, registry, inputs = _inputs(schema)
+    allowed = [scheme.lower() for scheme in allowed_schemes]
+    attachments: list[Attachment] = []
+    errors: list[dict[str, str]] = []
+    count = 0
+
+    def replace(scope: Scope, value: Any, path: list[str | int]) -> Any:
+        nonlocal count
+        chain = _references(scope)
+        if isinstance(value, dict):
+            properties, resolver = _keyword(chain, "properties") or ({}, None)
+            return {
+                name: replace(_descend(resolver, properties[name]), item, [*path, name])
+                if name in properties
+                else item
+                for name, item in value.items()
+            }
+        found = _sheet(chain) if isinstance(value, list) else None
+        if found is None:
+            return value
+        hint, media_type = found
+        count += 1
+        extension, declared = MEDIA_TYPES[media_type]
+        name = f"samplesheet{'' if count == 1 else f'-{count}'}.{extension}"
+        rows = [_without_empty(row) for row in value]
+        failures = _row_errors(hint, registry, rows, allowed)
+        if not failures:
+            try:
+                text = write_sheet(_columns(hint), rows, media_type)
+                attachments.append(Attachment(name, declared, text))
+            except SheetError as exc:
+                failures = [(list(at), message) for at, message in exc.errors]
+        errors.extend(_entry([*path, *at], message) for at, message in failures)
+        return name
+
+    return replace(inputs, values, []), attachments, errors
+
+
+def _without_empty(row: Any) -> Any:
+    """Leave out the empty cells of a row.
+
+    An empty string and a missing member are the same empty cell in the
+    file ("Cells" of "Writing tabular files"), so both count as missing.
+
+    Args:
+        row: The row, or another value, which validation rejects.
+
+    Returns:
+        The row without the members that are empty strings.
+    """
+    if not isinstance(row, dict):
+        return row
+    return {name: cell for name, cell in row.items() if cell != ""}
+
+
+def _references(scope: Scope) -> list[Scope]:
+    """Follow the ``$ref`` of a schema.
+
+    Args:
+        scope: The schema.
+
+    Returns:
+        The schema and those that it refers to, one after the other.
+    """
+    chain: list[Scope] = []
+    seen: set[int] = set()
+    subschema, resolver = scope
+    while isinstance(subschema, dict) and id(subschema) not in seen:
+        seen.add(id(subschema))
+        chain.append((subschema, resolver))
+        if not isinstance(subschema.get("$ref"), str):
+            break
+        resolved = resolver.lookup(subschema["$ref"])
+        subschema, resolver = resolved.contents, resolved.resolver
+    return chain
+
+
+def _keyword(chain: Iterable[Scope], keyword: str) -> Scope | None:
+    """Find a keyword in a chain of references.
+
+    Args:
+        chain: The schemas (see :func:`_references`).
+        keyword: The keyword.
+
+    Returns:
+        The value of the first schema that has the keyword, with the
+        resolver of that schema, or ``None``.
+    """
+    for subschema, resolver in chain:
+        if keyword in subschema:
+            return subschema[keyword], resolver
+    return None
+
+
+def _sheet(chain: Sequence[Scope]) -> tuple[Scope, str] | None:
+    """Tell whether an input is a sample sheet that the host can write.
+
+    A CSV or TSV file without compression, whose hint describes the rows as
+    an array of objects with named ``properties``, written in place; and
+    without ``schemes``, which would rule out the relative path of an
+    attachment. The form offers a table for fewer sheets: ``tableOf`` in
+    ``form.js`` also needs a control for every column, and an input that
+    takes the name of the file. The annotations may come from a part of the
+    schema that the profile doesn't check (e.g., a reference into a
+    ``default``), so their types are checked here.
+
+    Args:
+        chain: The schemas of the input (see :func:`_references`).
+
+    Returns:
+        The hint with its resolver, and the media type; or ``None``.
+    """
+    hint = _keyword(chain, "x-ga4gh-tabular-schema")
+    annotation = _keyword(chain, "x-ga4gh-file")
+    if hint is None or annotation is None:
+        return None
+    file, table = annotation[0], hint[0]
+    if not isinstance(file, dict) or file.get("kind") != "file":
+        return None
+    media_type = file.get("mediaType")
+    if not isinstance(media_type, str) or media_type not in MEDIA_TYPES:
+        return None
+    if "compression" in file or "schemes" in file:
+        return None
+    items = table.get("items") if isinstance(table, dict) else None
+    if not isinstance(items, dict) or table.get("type") != "array":
+        return None
+    names = items.get("properties")
+    if items.get("type") != "object" or not isinstance(names, dict):
+        return None
+    return (hint, media_type) if names and "" not in names else None
+
+
+def _columns(hint: Scope) -> dict[str, dict[str, Any]]:
+    """Collect the columns of a sample sheet.
+
+    Args:
+        hint: The hint, with its resolver.
+
+    Returns:
+        The schema of each column by its name, in the order of the schema
+        document, with only its ``type``, also from behind a ``$ref``.
+    """
+    items = _descend(hint[1], hint[0]["items"])
+    columns = {}
+    for name, column in items[0]["properties"].items():
+        found = _keyword(_references(_descend(items[1], column)), "type")
+        columns[name] = {"type": found[0]} if found else {}
+    return columns
+
+
+def _row_errors(
+    hint: Scope, registry: Registry, rows: list[Any], allowed: list[str]
+) -> list[tuple[list[str | int], str]]:
+    """Check the rows of a sample sheet, as a convenience for the user.
+
+    The rows are validated against the hint, with the messages of
+    ``x-ga4gh-error-message``, and the file references in valid cells are
+    checked by the rules of "File references in tabular files" in
+    ``docs/specification/files.md``: absolute URIs only.
+
+    Args:
+        hint: The value of ``x-ga4gh-tabular-schema``, with its resolver.
+        registry: Registry with the IO schema.
+        rows: The rows, without empty cells.
+        allowed: URI schemes of the allow-list, in lowercase.
+
+    Returns:
+        The location (row, column) and the message of each failure.
+    """
+    validator = ValuesValidator(
+        True, registry=registry, format_checker=Draft202012Validator.FORMAT_CHECKER
+    )
+    columns = _descend(hint[1], hint[0]["items"])[0]["properties"]
+    # Without duplicates, in order
+    errors: dict[tuple[tuple[str | int, ...], str], None] = {}
+    failures = validator.descend(rows, hint[0], resolver=hint[1])
+    for error in sorted(failures, key=lambda e: list(e.path)):
+        path = tuple(error.path)
+        message = error_message(hint, path)
+        located = [(path, message or error.message)]
+        if message is None and error.validator == "required" and len(path) == 1:
+            # At the cells, unless the rows have a message of their own
+            missing = [n for n in error.validator_value if n not in error.instance]
+            if all(name in columns for name in missing):
+                located = [((*path, name), CELL_REQUIRED) for name in missing]
+        errors.update(dict.fromkeys(located))
+    failed = {path for path, _ in errors}
+    for index, row in enumerate(rows):
+        for name, cell in row.items() if isinstance(row, dict) else ():
+            if not isinstance(cell, str) or (index, name) in failed:
+                continue
+            for subschema, resolver in _in_place(
+                _children(_in_place(_children(_in_place([hint]), index)), name)
+            ):
+                if "$dynamicRef" in subschema:
+                    # It could lead to a file reference; refused, as in
+                    # the translation of the other values
+                    errors[((index, name), DYNAMIC_REFERENCE)] = None
+                    break
+                annotation = subschema.get("x-ga4gh-file")
+                if not isinstance(annotation, dict) or any(
+                    validator.descend(cell, subschema, resolver=resolver)
+                ):
+                    continue
+                # With `schemes`, paths are rejected
+                annotation = {"schemes": allowed, **annotation}
+                try:
+                    check_file_value(annotation, cell, allowed)
+                except TranslationError as exc:
+                    errors[((index, name), exc.message)] = None
+                    break
+    return [(list(path), message) for path, message in errors]
+
+
 def submit_run(
-    wes_url: str, request: dict[str, Any], token: str | None = None
+    wes_url: str,
+    request: dict[str, Any],
+    token: str | None = None,
+    attachments: Iterable[Attachment] = (),
 ) -> tuple[str, str | None]:
     """Submit a run request to a WES and read the state of the run.
 
     The request is posted as ``multipart/form-data``, as WES defines it,
-    with ``workflow_params`` as JSON text; no files are attached. With a
-    token, both requests carry ``Authorization: Bearer <token>``, which
+    with ``workflow_params`` as JSON text and the attachments as files of
+    the field ``workflow_attachment``. With a token, both requests carry ``Authorization: Bearer <token>``, which
     isn't passed on if the WES redirects.
 
     Args:
@@ -418,6 +712,7 @@ def submit_run(
             ``https://wes.example.org/ga4gh/wes/v1``.
         request: The run request.
         token: Bearer token for the WES, if it needs one.
+        attachments: The files to attach.
 
     Returns:
         The run id, and the state of the run, or ``None`` if it can't be
@@ -442,6 +737,12 @@ def submit_run(
         parts.append(
             f"--{boundary}\r\nContent-Disposition: form-data; "
             f'name="{name}"\r\n\r\n{text}\r\n'
+        )
+    for file in attachments:
+        parts.append(
+            f"--{boundary}\r\nContent-Disposition: form-data; "
+            f'name="workflow_attachment"; filename="{file.name}"\r\n'
+            f"Content-Type: {file.media_type}\r\n\r\n{file.content}\r\n"
         )
     body = "".join(parts) + f"--{boundary}--\r\n"
     post = urllib.request.Request(
@@ -589,25 +890,51 @@ def validation_errors(schema: dict[str, Any], values: Any) -> list[dict[str, str
         referencing.exceptions.Unresolvable: If a reference of the schema
             can't be resolved from the schema itself.
     """
-    uri = schema["$id"] if isinstance(schema.get("$id"), str) else DOCUMENT_URI
-    registry: Registry = Registry().with_resource(
-        uri, DRAFT202012.create_resource(schema)
-    )
+    uri, registry, inputs = _inputs(schema)
     validator = ValuesValidator(
         {"$ref": f"{uri}#/properties/inputs"},
         registry=registry,
         format_checker=Draft202012Validator.FORMAT_CHECKER,
     )
-    inputs = _descend(registry.resolver(base_uri=uri), schema["properties"]["inputs"])
     errors: list[dict[str, str]] = []
     for error in sorted(validator.iter_errors(values), key=lambda e: list(e.path)):
         path = list(error.absolute_path)
         message = error_message(inputs, path) or error.message
-        location = TranslationError(message, path).pointer
-        entry = {"pointer": location, "message": message}
+        entry = _entry(path, message)
         if entry not in errors:
             errors.append(entry)
     return errors
+
+
+def _inputs(schema: dict[str, Any]) -> tuple[str, Registry, Scope]:
+    """Prepare the ``inputs`` of an IO schema for validation.
+
+    Args:
+        schema: IO schema.
+
+    Returns:
+        The URI of the schema, a registry with the schema, and ``inputs``
+        with its resolver.
+    """
+    uri = schema["$id"] if isinstance(schema.get("$id"), str) else DOCUMENT_URI
+    registry: Registry = Registry().with_resource(
+        uri, DRAFT202012.create_resource(schema)
+    )
+    resolver = registry.resolver(base_uri=uri)
+    return uri, registry, _descend(resolver, schema["properties"]["inputs"])
+
+
+def _entry(path: Sequence[str | int], message: str) -> dict[str, str]:
+    """Describe an error for the page.
+
+    Args:
+        path: Location of the value in the input values.
+        message: The message.
+
+    Returns:
+        The ``pointer`` (a JSON Pointer) and the ``message``.
+    """
+    return {"pointer": TranslationError(message, path).pointer, "message": message}
 
 
 def error_message(inputs: Scope, path: Sequence[str | int]) -> str | None:
@@ -722,6 +1049,22 @@ def _children(scopes: Iterable[Scope], key: str | int) -> list[Scope]:
     return children
 
 
+def _shown(request: Any, attachments: Sequence[Attachment]) -> dict[str, Any]:
+    """Describe a run request for the page.
+
+    Args:
+        request: The run request.
+        attachments: The files to attach to it.
+
+    Returns:
+        The ``run_request`` and, if there are any, the ``attachments``.
+    """
+    body: dict[str, Any] = {"run_request": request}
+    if attachments:
+        body["attachments"] = [file.to_json() for file in attachments]
+    return body
+
+
 class FormHost(ThreadingHTTPServer):
     """HTTP server of the form, for a default IO schema or those of a TRS.
 
@@ -806,8 +1149,10 @@ class FormHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802 - name defined by http.server
         """Turn the values of the form into a run request, or submit it.
 
-        ``/api/params`` responds with ``{"run_request": …}``; ``/api/runs``
-        also submits the request to the WES and responds with
+        ``/api/params`` responds with ``{"run_request": …}``, and with
+        ``attachments`` (``name``, ``media_type`` and ``content`` of each
+        file) if the values have rows for a sample sheet; ``/api/runs`` also
+        submits the request to the WES and responds with
         ``{"run_request": …, "run_id": …, "state": …}``. Invalid values get
         status 400 and ``{"errors": [{"pointer": …, "message": …}]}``;
         ``/api/runs`` without a WES gets 404, and a failure of the WES 502,
@@ -850,17 +1195,18 @@ class FormHandler(BaseHTTPRequestHandler):
         if selected is None:
             return
         try:
-            request, errors = check_values(
+            request, attachments, errors = build_request(
                 selected[0], values, self.server.allowed_schemes, selected[1]
             )
         except RecursionError:
+            attachments = []
             errors = [{"pointer": "", "message": "The values are nested too deeply."}]
         if errors:
             self._send_json(HTTPStatus.BAD_REQUEST, {"errors": errors})
         elif path == "/api/params":
-            self._send_json(HTTPStatus.OK, {"run_request": request})
+            self._send_json(HTTPStatus.OK, _shown(request, attachments))
         else:
-            self._submit(request)
+            self._submit(request, attachments)
 
     def _config(self) -> dict[str, Any]:
         """Build the configuration for the page.
@@ -934,7 +1280,7 @@ class FormHandler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         return origin is None or urllib.parse.urlsplit(origin).netloc == host
 
-    def _submit(self, request: Any) -> None:
+    def _submit(self, request: Any, attachments: Sequence[Attachment]) -> None:
         """Submit a run request to the WES, if there is one, and respond.
 
         What the WES answers (the run id, the state, the reason of a
@@ -943,6 +1289,7 @@ class FormHandler(BaseHTTPRequestHandler):
 
         Args:
             request: The run request.
+            attachments: The files to attach to it.
         """
         wes_url = self.server.wes_url
         token = self.server.wes_token
@@ -951,14 +1298,14 @@ class FormHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.NOT_FOUND, {"errors": [error]})
             return
         try:
-            run_id, state = submit_run(wes_url, request, token)
+            run_id, state = submit_run(wes_url, request, token, attachments)
         except (OSError, ValueError) as exc:
             message = redact(f"The WES at {wes_url} failed: {exc}", token)
             error = {"pointer": "", "message": message}
             self._send_json(HTTPStatus.BAD_GATEWAY, {"errors": [error]})
             return
         body = {
-            "run_request": request,
+            **_shown(request, attachments),
             "run_id": redact(run_id, token),
             "state": None if state is None else redact(state, token),
         }

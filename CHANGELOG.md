@@ -56,8 +56,17 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `sample`, `fastq_1`, `fastq_2` and `strandedness` are described by
   `x-ga4gh-tabular-schema`, and writes one line per row without reading
   the FASTQ files. Its example values point at the sheet in the
-  repository, written by "Writing tabular files"; the form shows the sheet
-  as a file field for its URL for now. (#156)
+  repository, written by "Writing tabular files". (#156)
+- The form of the demo offers a table for a sample sheet, next to the field
+  for its URL: a file reference with `x-ga4gh-tabular-schema` gets one
+  column per property of the rows. The host checks the rows, shows each
+  error in its cell, writes the file by "Writing tabular files", sets the
+  input to its relative path (`samplesheet.csv`) and attaches the file to
+  the run request (`workflow_attachment`), which the page shows. The cells
+  are part of the request: no sensitive data. A WES that drops attachments
+  can't run it. The page also shows why the host refuses a request as a
+  whole (for example, over 1 MiB of values). The package and the profile
+  are unchanged. (#157)
 
 ### Fixed
 

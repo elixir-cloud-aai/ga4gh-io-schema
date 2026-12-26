@@ -75,13 +75,14 @@ Options:
   `primary_descriptor_path` if it has one. Without `--trs-url`, or if the
   schema names no tool version, the `workflow_url` is
   `primary_descriptor_path`, which a WES resolves against files attached
-  to the request; the host attaches none. Without either, valid values get
+  to the request; the host doesn't attach the workflow. Without either, valid values get
   an error that no workflow URL is known.
 - `--wes-url URL`: the base URL of a WES API (e.g.,
   `https://wes.example.org/ga4gh/wes/v1`). With it, the page shows a
   button "Send to WES" under a valid run request: the host posts the
-  request to `POST /runs` of the WES, as `multipart/form-data` without
-  attachments, and shows the run id and the state from
+  request to `POST /runs` of the WES, as `multipart/form-data`, with a
+  sample sheet that the user filled in as `workflow_attachment`, and shows
+  the run id and the state from
   `GET /runs/{run_id}/status`. Without it, nothing is ever sent. The WES
   must be able to fetch the `workflow_url` and the input files, so with a
   default schema, `--wes-url` needs `--trs-url` and a schema that names its
@@ -138,9 +139,10 @@ or an unverified checksum for the state and the primary descriptor.
 | File | What it is |
 | --- | --- |
 | `form_host.py` | The host: Python standard library and this package. Serves the page and the schema, validates the values, builds the run request and, if configured, submits it. |
+| `sheets.py` | Writes the rows of a sample sheet to a CSV or TSV file, by the rules of [Writing tabular files](../specification/keywords.md#writing-tabular-files). |
 | `form.js` | The logic of the form, without the DOM: the control of each input, hidden inputs, and how the text of a control becomes a value. |
 | `io-schema-form.js` | `<io-schema-form>`, a plain web component that renders the fields of `form.js` and emits the values. |
-| `index.html`, `app.js`, `form.css` | The page: fetches the schema, renders the form, sends the values to the host and shows the run request, the run, or the errors. `form.css` is plain CSS with no external fonts or files, so the page works offline; it follows the light or dark mode of the system. |
+| `index.html`, `app.js`, `form.css` | The page: fetches the schema, renders the form, sends the values to the host and shows the run request with its attachments, the run, or the errors. `form.css` is plain CSS with no external fonts or files, so the page works offline; it follows the light or dark mode of the system. |
 | `tabs.js` | The tabs of the page, Inputs (the form and the run request) and Outputs (a placeholder for now), with the keys of the ARIA tab pattern; the open tab is kept in the URL fragment (`#outputs`). |
 
 The steps of the [guide for portals and clients](portals.md#guide-for-portals-and-clients)
@@ -165,6 +167,46 @@ are split between the two:
   and errors of the values as a whole (e.g., a missing required input)
   above the button.
 
+### Sample sheets
+
+For a file reference with `x-ga4gh-tabular-schema`, the form offers a table
+next to the URL field ("Enter a URL" or "Fill in a table"), with one column
+per property of the rows, in the order of the schema, and the controls that
+the form has for the type of the column. Titles are the headers, with the
+descriptions under them.
+
+- **Which sheets:** those that [Writing tabular
+  files](../specification/keywords.md#writing-tabular-files) covers and the
+  host can attach: `mediaType` `text/csv` or `text/tab-separated-values`,
+  no `compression`, no `schemes` (which rule out a relative path), and rows
+  that are objects with `properties` written in place. The form also needs
+  columns that hold one value, not lists, objects or values of any type, and
+  an input that takes the name of the file (no `enum` or `const`, and no
+  `pattern` that rejects it).
+  All other file references get the URL field only.
+- **Checks:** the host checks the rows against the hint before it builds
+  the request, and each error shows in its cell: the
+  `x-ga4gh-error-message` of the column, or the validator's message. An
+  empty cell counts as missing, because the file can't tell the two apart:
+  it is an error in a required column ("A value is required."), and isn't
+  checked in an optional one. A column's message doesn't cover a missing
+  cell, but one of the row schema does (see [Error
+  messages](../specification/keywords.md#error-messages)); it is shown for
+  the row. File references in cells must be absolute URIs with a scheme of
+  the column's `schemes` and of the allow-list (`--allow-scheme`). Whole
+  numbers beyond 2^53 are an error in an `integer` column, because the
+  browser would round them. The checks are a convenience of the client: the
+  profile doesn't require a server to validate the rows, but the execution
+  side still has to check the file references in them (see [File references
+  in tabular files](../specification/files.md#file-references-in-tabular-files)).
+- **The file:** the host writes the rows to `samplesheet.csv` (or `.tsv`;
+  further sheets are `samplesheet-2.csv` and so on) and sets the input to
+  this relative path. Cells are written as they are and quoted where the
+  dialect says so; what a file can't hold (control characters; in TSV, tabs
+  and line breaks) is an error of the cell. Cells that start with `=`, `+`,
+  `-` or `@` are not changed either, so a spreadsheet program may run them
+  as formulas: take care if you copy the content into one.
+
 The host's API, for the page:
 
 - `GET /api/schema`: the IO schema.
@@ -181,27 +223,45 @@ The host's API, for the page:
   `{"run_request": {"workflow_params": {...}, "workflow_type": "WDL",
   "workflow_type_version": "1.1", "workflow_url": "..."}}`, or `400` with
   `{"errors": [{"pointer": "/min_mapq", "message": "..."}]}`, where
-  `pointer` is the location of the value in the values (JSON Pointer).
+  `pointer` is the location of the value in the values (JSON Pointer). The
+  value of a sample sheet can also be the array of its rows (for example,
+  `{"input": [{"sample": "S1", ...}]}`): then `run_request` has the
+  relative path of the file, `attachments` the file (`[{"name":
+  "samplesheet.csv", "media_type": "...", "content": "..."}]`), and
+  `pointer` names the row and the column (`/input/0/sample`).
 - `POST /api/runs` with the values as JSON: as `/api/params`, and submits
-  the request to the WES: `200` with `{"run_request": {...}, "run_id":
+  the request, with the attachments, to the WES: `200` with `{"run_request": {...}, "run_id":
   "...", "state": "QUEUED"}` (`state` is `null` if it can't be read),
   `404` if no WES is configured, or `502` if the WES fails, each with an
   error of the request as a whole (`pointer` `""`).
 
 `tests/test_form_host.py` tests the host (values to the run request, the
-error messages, the HTTP API, and the submission to a local fake WES), and
-`tests/js/form.test.mjs` the logic of the form (controls, hidden inputs,
-values from the controls); see
+error messages, the HTTP API, and the submission to a local fake WES),
+`tests/test_sheets.py` sample sheets (the rows to the file and the
+attachment), and `tests/js/form.test.mjs` the logic of the form (controls,
+hidden inputs, tables, values from the controls); see
 [Development](../development.md#javascript-tests-nodejs).
 
 ## Known limits
 
 What the proof of concept leaves out, on purpose:
 
+- **Sample sheets are part of the request:** the cells that a user enters
+  are sent to the WES with the run request and end up where the WES keeps
+  its requests, unlike a sheet given by its URL. Don't enter sensitive data
+  (for example, patient identifiers) in a demo.
+- **Sample sheets need a WES that takes attachments** and passes them to
+  the engine. The WES API doesn't tell whether a server does, and some drop
+  them without an error, so that the run doesn't find the sheet, for
+  example, Conquest
+  ([anuragxxd/conquest#21](https://github.com/anuragxxd/conquest/issues/21)).
+  With such a server, store the sheet elsewhere and enter its URL. The host
+  takes at most 1 MiB of values per request, sheets included; the table has
+  no import, export or paste of several cells.
 - **Minimal submission:** it sends the four fields of the run request
-  and nothing else: no `tags`, no `workflow_engine_parameters` and no
-  attachments, so it works only with a WES that can fetch the
-  `workflow_url`. Its only credential is one bearer token from the
+  and sample sheets that the user filled in, and nothing else: no `tags`, no
+  `workflow_engine_parameters` and no other attachments, so it works only
+  with a WES that can fetch the `workflow_url`. Its only credential is one bearer token from the
   environment (see [Run it](#run-it)), the same for every user of the
   page; without one, the WES must accept anonymous runs. It reads the
   state once and doesn't follow the run. The [end-to-end demo](demo.md)
@@ -216,7 +276,7 @@ What the proof of concept leaves out, on purpose:
   client without a Python backend would validate with a [JavaScript
   validator](../tools/javascript.md) instead.
 - **Plain controls:** file references are text fields for a URL or path
-  (no DRS or S3 pickers); `time` and `date-time` are text fields; a colour,
+  (no DRS or S3 pickers), or a table for a sample sheet; `time` and `date-time` are text fields; a colour,
   once rendered, always has a value; arrays of strings or numbers are text
   areas with one value per line; arrays of objects, objects without
   `properties`, and unions other than those with a file reference are text
@@ -224,9 +284,10 @@ What the proof of concept leaves out, on purpose:
   takes `minimum` and `maximum` (not the exclusive bounds) and the step of
   `multipleOf`, counted from `minimum` as browsers do, so its positions
   fail validation if `minimum` isn't a multiple of `multipleOf`.
-- **Tests:** the tests cover the host and the logic of the form
-  (`form.js`), not the rendering in a browser (`io-schema-form.js`,
-  `app.js`), which was checked by hand.
+- **Tests:** the unit tests cover the host and the logic of the form
+  (`form.js`). The rendering in a browser (`io-schema-form.js`, `app.js`) is
+  covered by the [end-to-end test](prototype.md#test-it) only for the demo
+  workflow and sample sheets; the rest was checked by hand.
 - **Descriptions** with `"x-ga4gh-description-format": "markdown"` are shown
   as plain text, which the guide allows.
 - **Error messages:** the host looks for the message in every branch of the

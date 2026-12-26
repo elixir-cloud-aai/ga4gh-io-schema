@@ -38,7 +38,9 @@ subcommands; a change of the engine bindings comes with new or changed
 vectors. `tests/test_cli_framework.py` tests the shared conventions of all
 subcommands (standard input, `--output`, `--json`, exit codes) and the
 subcommand registry.
-`tests/test_trs_stub.py` tests the TRS stub of the
+`tests/test_form_host.py` and `tests/test_sheets.py` test the host of the
+[form](adoption/form.md) (`prototype/host/`), with the sample sheets that it
+writes, and `tests/test_trs_stub.py` the TRS stub of the
 [prototype](adoption/prototype.md) (`prototype/trs-stub/`) over HTTP;
 `prototype/` counts towards the coverage of `pytest`, but isn't part of
 the package. `tests/test_prototype_e2e.py` tests the running prototype

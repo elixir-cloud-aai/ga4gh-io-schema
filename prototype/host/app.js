@@ -16,6 +16,7 @@ setUpTabs(document.querySelector('[role="tablist"]'));
 
 const form = document.querySelector("io-schema-form");
 const result = document.querySelector("#request");
+const attachments = document.querySelector("#attachments");
 const submit = document.querySelector("#submit-run");
 const run = document.querySelector("#run");
 const status = document.querySelector("#wes");
@@ -75,19 +76,44 @@ if (schema.errors) {
   document.querySelector("#panel-inputs").removeAttribute("tabindex");
 }
 
+// Largest request body that the host reads, in bytes (`MAX_BODY` of
+// form_host.py). Checked here, as the host closes the connection on larger
+// ones, and its answer may get lost
+const MAX_BODY = 1024 * 1024;
+
 // Posts JSON to the host; a failure (network, or an answer that isn't JSON)
 // becomes an error of the request as a whole.
 async function post(path, body) {
+  const data = new Blob([JSON.stringify(body)]);
+  if (data.size > MAX_BODY) {
+    return { errors: [{ pointer: "", message: "The values are too large to send (over 1 MiB)." }] };
+  }
   try {
     const answer = await fetch(`${path}${pick}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: data,
     });
-    return await answer.json();
+    const reply = await answer.json();
+    // Refused as a whole, e.g., from a foreign origin
+    return reply.msg ? { errors: [{ pointer: "", message: reply.msg }] } : reply;
   } catch (error) {
     return { errors: [{ pointer: "", message: `The host failed: ${error}` }] };
   }
+}
+
+// Shows the files that are attached to the run request (`workflow_attachment`).
+// Their content is what the user entered: set as text, never as HTML
+function showAttachments(files) {
+  attachments.replaceChildren(
+    ...files.flatMap((file) => {
+      const name = document.createElement("h3");
+      name.textContent = `Attachment: ${file.name}`;
+      const content = document.createElement("pre");
+      content.textContent = file.content;
+      return [name, content];
+    }),
+  );
 }
 
 form.addEventListener("io-schema-form-submit", async (event) => {
@@ -97,6 +123,7 @@ form.addEventListener("io-schema-form-submit", async (event) => {
   result.textContent = body.run_request
     ? JSON.stringify(body.run_request, null, 2)
     : "(none: the values have errors)";
+  showAttachments(body.attachments ?? []);
   submit.hidden = !(config.wes && values);
   run.textContent = "";
 });

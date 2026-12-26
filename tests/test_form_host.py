@@ -126,6 +126,8 @@ class FakeWes(ThreadingHTTPServer):
         status_answer: Status and body of the answer to
             ``GET /runs/{id}/status``.
         fields: The form fields of the last ``POST /runs``.
+        files: The files of the last ``POST /runs``: field name, file name,
+            media type and content.
         paths: The paths of the requests, in order.
         authorization: The ``Authorization`` headers of the requests, in
             order (``None`` for requests without one).
@@ -143,6 +145,7 @@ class FakeWes(ThreadingHTTPServer):
             b'{"run_id": "run-1", "state": "QUEUED"}',
         )
         self.fields: dict[str, str] = {}
+        self.files: list[tuple[str, str, str, bytes]] = []
         self.paths: list[str] = []
         self.authorization: list[str | None] = []
         self.reason: str | None = None
@@ -163,12 +166,23 @@ class FakeWesHandler(BaseHTTPRequestHandler):
         message = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
             head + body
         )
-        self.server.fields = {
-            str(part.get_param("name", header="content-disposition")): (
-                part.get_content()
-            )
-            for part in message.iter_parts()
-        }
+        self.server.fields = {}
+        self.server.files = []
+        for part in message.iter_parts():
+            name = str(part.get_param("name", header="content-disposition"))
+            filename = part.get_filename()
+            if filename is None:
+                self.server.fields[name] = part.get_content()
+            else:
+                self.server.files.append(
+                    (
+                        name,
+                        filename,
+                        # The parser quotes the parameters
+                        str(part["Content-Type"]).replace('"', ""),
+                        bytes(part.get_payload(decode=True) or b""),
+                    )
+                )
         if self.server.redirect is not None:
             self.send_response(302)
             self.send_header("Location", self.server.redirect)
@@ -558,6 +572,8 @@ CONTRAST_PAIRS = [
     ("muted-fg", "card", 4.5),
     ("muted-fg", "bg", 4.5),
     ("primary", "card", 4.5),
+    # The buttons of a sample sheet while hovered
+    ("primary-hover", "code-bg", 4.5),
     ("primary-fg", "primary", 4.5),
     ("primary-fg", "primary-hover", 4.5),
     ("error", "card", 4.5),
@@ -695,6 +711,7 @@ def test_host_submits_to_the_wes(wes: FakeWes) -> None:
         "workflow_type_version": "1.1",
         "workflow_url": "demo.wdl",
     }
+    assert wes.files == []
 
 
 @pytest.mark.parametrize("answer", [(500, b"{}"), (200, b"no JSON")])

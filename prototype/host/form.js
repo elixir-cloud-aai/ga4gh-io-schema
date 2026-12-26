@@ -86,11 +86,88 @@ export function controlOf(schema, root = {}) {
   }
 }
 
+/** The media types that "Writing tabular files" of the profile covers. */
+const TABULAR = ["text/csv", "text/tab-separated-values"];
+
+/**
+ * The controls of cells, by the control that the form would use: one line
+ * where the form has more room, and no colour picker, which can't be empty.
+ * Controls that aren't listed (lists, objects, JSON) don't fit a cell, which
+ * holds one value.
+ */
+const CELL_CONTROLS = {
+  "boolean-select": "boolean-select",
+  checkbox: "checkbox",
+  color: "text",
+  date: "date",
+  file: "file",
+  number: "number",
+  radio: "select",
+  select: "select",
+  slider: "number",
+  text: "text",
+  textarea: "textarea",
+};
+
+/**
+ * Describe the table that users can fill in instead of giving the URL of a
+ * tabular file, from its `x-ga4gh-tabular-schema`: only for the hints and
+ * files that "Writing tabular files" of the profile covers and that the host
+ * can write (see `_sheet` in `form_host.py`), and only if every column has a
+ * control for a cell and the input takes the name of the file. The columns are
+ * in the order of `JSON.parse`: as written in the schema, except for names
+ * that are array indices, which authors should not use.
+ *
+ * @param {object} root The IO schema.
+ * @param {object} schema The input's schema, with references resolved.
+ * @returns {{columns: Array<object>}|undefined} The columns, described as
+ *   fields, or `undefined` if there is no such table.
+ */
+function tableOf(root, schema) {
+  const file = schema["x-ga4gh-file"];
+  const hint = schema["x-ga4gh-tabular-schema"];
+  if (file?.kind !== "file" || !TABULAR.includes(file.mediaType)) return undefined;
+  // The file is attached by its relative path, which `schemes` rules out
+  if (file.compression !== undefined || file.schemes !== undefined) return undefined;
+  if (!takesFileName(schema)) return undefined;
+  const items = hint?.items;
+  if (hint?.type !== "array" || items?.type !== "object" || !items.properties) return undefined;
+  const names = Object.keys(items.properties);
+  if (!names.length || names.includes("")) return undefined;
+  // One level only: columns have no columns, and schemas can refer to
+  // themselves
+  const columns = describeMembers(root, items).map((column) => ({
+    ...column,
+    control: CELL_CONTROLS[column.control],
+  }));
+  return columns.every((column) => column.control) ? { columns } : undefined;
+}
+
+/**
+ * Tell whether an input takes the names that the host gives to files. Users
+ * couldn't correct an error of a name that they never see.
+ *
+ * @param {object} schema The input's schema, with references resolved.
+ * @returns {boolean} Whether its keywords allow the names.
+ */
+function takesFileName(schema) {
+  if (schema.enum !== undefined || schema.const !== undefined) return false;
+  if (schema.pattern === undefined) return true;
+  const extension = schema["x-ga4gh-file"].mediaType === "text/csv" ? "csv" : "tsv";
+  try {
+    const pattern = new RegExp(schema.pattern, "u");
+    return ["samplesheet", "samplesheet-2"].every((name) => pattern.test(`${name}.${extension}`));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Describe the fields of an object schema, recursively: one field per
  * property, with the control, the label and whether it is hidden. A hidden
  * input that users must set (required, and no default gives it a value) is
- * shown, as the guide for portals requires.
+ * shown, as the guide for portals requires. A tabular file that users can
+ * fill in has a `table` (see `tableOf`).
  *
  * @param {object} root The IO schema.
  * @param {object} schema An object schema, e.g., `inputs`.
@@ -99,6 +176,25 @@ export function controlOf(schema, root = {}) {
  * @returns {Array<object>} The fields.
  */
 export function describeFields(root, schema, path = [], defaults = undefined) {
+  return describeMembers(root, schema, path, defaults).map((field) => {
+    if (field.control === "object") {
+      field.children = describeFields(root, field.schema, field.path, field.defaultValue);
+    }
+    if (field.control === "file") field.table = tableOf(root, field.schema);
+    return field;
+  });
+}
+
+/**
+ * Describe the fields of an object schema without what is nested in them.
+ *
+ * @param {object} root The IO schema.
+ * @param {object} schema An object schema.
+ * @param {Array<string>} [path] Location of the object in the values.
+ * @param {object} [defaults] Default of the object, from an enclosing schema.
+ * @returns {Array<object>} The fields, without `children` and `table`.
+ */
+function describeMembers(root, schema, path = [], defaults = undefined) {
   const object = resolve(root, schema);
   const required = new Set(object.required ?? []);
   const objectDefaults = object.default ?? defaults;
@@ -108,7 +204,7 @@ export function describeFields(root, schema, path = [], defaults = undefined) {
     const defaultValue = resolved.default ?? objectDefaults?.[name];
     const isRequired = required.has(name);
     const control = controlOf(resolved, root);
-    const field = {
+    return {
       name,
       path: [...path, name],
       label: typeof resolved.title === "string" ? resolved.title : name,
@@ -121,10 +217,6 @@ export function describeFields(root, schema, path = [], defaults = undefined) {
       defaultValue,
       schema: resolved,
     };
-    if (control === "object") {
-      field.children = describeFields(root, resolved, field.path, defaultValue);
-    }
-    return field;
   });
 }
 
@@ -134,9 +226,11 @@ export function describeFields(root, schema, path = [], defaults = undefined) {
  * so that validation reports it.
  *
  * @param {object} field The field.
- * @param {string|boolean|Array<string>} raw The control's value: text, the
- *   state of a checkbox, or the indexes of the chosen options.
- * @returns {*} The value.
+ * @param {string|boolean|Array<string>|Array<Array<string|boolean>>} raw The
+ *   control's value: text, the state of a checkbox, the indexes of the
+ *   chosen options, or the values of the cells of a table, by row.
+ * @returns {*} The value; the rows of a table as objects, without the
+ *   columns whose cells are empty.
  */
 export function parseValue(field, raw) {
   const { control, schema } = field;
@@ -169,9 +263,33 @@ export function parseValue(field, raw) {
       } catch {
         return raw;
       }
+    case "file":
+      if (Array.isArray(raw)) return raw.map((cells) => parseRow(field.table.columns, cells));
+      return raw === "" ? undefined : raw;
     default:
       return raw === "" ? undefined : raw;
   }
+}
+
+/**
+ * Turn the cells of a row into an object.
+ *
+ * @param {Array<object>} columns The columns.
+ * @param {Array<string|boolean>} cells The values of the controls, in the
+ *   order of the columns.
+ * @returns {object} The row, without the columns whose cells are empty.
+ */
+function parseRow(columns, cells) {
+  const members = columns.map((column, index) => {
+    const value = parseValue(column, cells[index]);
+    // A rounded integer would be written to the file without an error: kept
+    // as text, which validation reports
+    const rounded =
+      typeOf(column.schema) === "integer" && Number.isInteger(value) && !Number.isSafeInteger(value);
+    return [column.name, rounded && column.control === "number" ? cells[index].trim() : value];
+  });
+  // `fromEntries` defines members, so that `__proto__` is a name as any other
+  return Object.fromEntries(members.filter(([, value]) => value !== undefined));
 }
 
 /**
@@ -295,4 +413,21 @@ export function fieldForError(fields, pointer) {
     }
   }
   return best;
+}
+
+/**
+ * Find the cell of a table that shows an error.
+ *
+ * @param {object} field The field that shows the error (see `fieldForError`).
+ * @param {string} pointer Location of the error, as a JSON Pointer.
+ * @returns {{row: number, column: number}|undefined} The indexes of the row
+ *   and the column (`-1` for an error of the row as a whole), or `undefined`
+ *   if the error isn't in a row of a table.
+ */
+export function cellForError(field, pointer) {
+  const own = `${pointerOf(field.path)}/`;
+  if (!field.table || !pointer.startsWith(own)) return undefined;
+  const [row, name] = pointer.slice(own.length).split("/");
+  const column = field.table.columns.findIndex((candidate) => pointerOf([candidate.name]) === `/${name}`);
+  return { row: Number(row), column };
 }
