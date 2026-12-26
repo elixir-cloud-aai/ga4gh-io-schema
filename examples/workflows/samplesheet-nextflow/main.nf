@@ -31,7 +31,7 @@ def checkRow(Map row) {
             }
             return
         }
-        if (!(url ==~ fastq) || !schemes.any { url.startsWith(it) }) {
+        if (!(url ==~ fastq) || !schemes.any { url.toLowerCase().startsWith(it) }) {
             error "Sample ${row.sample}: ${column} is the https or s3 URL of a FASTQ file, ending in .fastq.gz or .fq.gz"
         }
     }

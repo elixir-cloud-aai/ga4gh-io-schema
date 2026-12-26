@@ -24,10 +24,10 @@ from typing import Any
 
 import checksums
 import form_host
-import jsonschema
 import pytest
 import trs_stub
 
+from ga4gh_io_schema.patterns import ValuesValidator
 from ga4gh_io_schema.validator import validate_schema
 from ga4gh_io_schema.wes import build_run_request
 from ga4gh_io_schema.workflow import check_workflow
@@ -312,9 +312,7 @@ def test_checked_in_sheet_is_written_by_the_rules() -> None:
     buffer = io.StringIO(newline="")
     csv.writer(buffer, lineterminator="\r\n").writerows(records)
     assert buffer.getvalue() == text
-    validator = jsonschema.Draft202012Validator(
-        sheet_input()["x-ga4gh-tabular-schema"]["items"]
-    )
+    validator = ValuesValidator(sheet_input()["x-ga4gh-tabular-schema"]["items"])
     rows = [
         {name: cell for name, cell in zip(SHEET_COLUMNS, record, strict=True) if cell}
         for record in records[1:]
@@ -337,6 +335,8 @@ def test_checked_in_sheet_is_written_by_the_rules() -> None:
             "fastq_2",
         ),
         ({"sample": "a/b", "fastq_1": "https://x/a.fq.gz"}, "sample"),
+        # ECMA-262: $ doesn't match before a final newline (Python's re does)
+        ({"sample": "a\n", "fastq_1": "https://x/a.fq.gz"}, "sample"),
         (
             {"sample": "a", "fastq_1": "https://x/a.fq.gz", "strandedness": "up"},
             "strandedness",
@@ -351,9 +351,7 @@ def test_hint_rejects_wrong_rows(row: dict[str, str], pointer: str) -> None:
         pointer: The column of the wrong cell.
     """
     row = {"strandedness": "auto", **row}
-    validator = jsonschema.Draft202012Validator(
-        sheet_input()["x-ga4gh-tabular-schema"]["items"]
-    )
+    validator = ValuesValidator(sheet_input()["x-ga4gh-tabular-schema"]["items"])
     errors = list(validator.iter_errors(row))
     assert [list(error.path) for error in errors] == [[pointer]]
 
@@ -363,7 +361,9 @@ def test_workflow_checks_the_rows_as_the_hint_does() -> None:
 
     The hint is a hint: the workflow checks the rows itself, with the same
     patterns, schemes and values, before it uses a cell. No test runs
-    Nextflow, so this compares the rules as written in the descriptor.
+    Nextflow, so this compares the rules as written in the descriptor. The
+    hint's patterns don't check schemes: ``x-ga4gh-file`` names them, and
+    the descriptor checks them.
     """
     columns = sheet_input()["x-ga4gh-tabular-schema"]["items"]["properties"]
     descriptor = (SHEET_WORKFLOW / "main.nf").read_text(encoding="utf-8")
@@ -375,5 +375,7 @@ def test_workflow_checks_the_rows_as_the_hint_does() -> None:
     for name in ("fastq_1", "fastq_2"):
         for scheme in columns[name]["x-ga4gh-file"]["schemes"]:
             assert f"'{scheme}://'" in descriptor
+    assert "['fastq_1', 'fastq_2'].each" in descriptor
+    assert ".ifEmpty { error" in descriptor
     values = ", ".join(f"'{value}'" for value in columns["strandedness"]["enum"])
     assert f"[{values}]" in descriptor
