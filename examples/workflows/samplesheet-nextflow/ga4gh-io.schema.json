@@ -11,7 +11,7 @@
     "checksum": [
       {
         "type": "sha-256",
-        "checksum": "5ea4bf4f0ff990f0a0108a5a77ce3935bd0d8c010c50289d023391e5f5b67b74"
+        "checksum": "887020c9c66f95727b06030c80109697af63e54f03f251a83ea4e7361734d70a"
       }
     ]
   },
@@ -36,15 +36,15 @@
                 "sample": {
                   "type": "string",
                   "title": "Sample",
-                  "description": "The name of the sample. Rows with the same name are runs of the same sample.",
-                  "pattern": "^\\S+$",
-                  "x-ga4gh-error-message": "A sample name can't be empty or have spaces"
+                  "description": "The name of the sample: letters, digits, dots, underscores and dashes. Rows with the same name are runs of the same sample.",
+                  "pattern": "^[A-Za-z0-9._-]+$",
+                  "x-ga4gh-error-message": "A sample name has only letters, digits, dots, underscores and dashes"
                 },
                 "fastq_1": {
                   "type": "string",
                   "title": "Reads 1",
                   "description": "The FASTQ file of the first reads, gzip-compressed, by its URL.",
-                  "pattern": "^\\S+\\.f(ast)?q\\.gz$",
+                  "pattern": "^[!-~]+\\.f(ast)?q\\.gz$",
                   "x-ga4gh-file": {
                     "kind": "file",
                     "ontology": "http://edamontology.org/format_1930",
@@ -54,13 +54,13 @@
                       "s3"
                     ]
                   },
-                  "x-ga4gh-error-message": "Give the URL of a FASTQ file, without spaces, ending in .fastq.gz or .fq.gz"
+                  "x-ga4gh-error-message": "Give the https or s3 URL of a FASTQ file, without spaces, ending in .fastq.gz or .fq.gz"
                 },
                 "fastq_2": {
                   "type": "string",
                   "title": "Reads 2",
                   "description": "The FASTQ file of the second reads, gzip-compressed, by its URL. Leave it empty for single-end reads.",
-                  "pattern": "^\\S+\\.f(ast)?q\\.gz$",
+                  "pattern": "^([!-~]+\\.f(ast)?q\\.gz)?$",
                   "x-ga4gh-file": {
                     "kind": "file",
                     "ontology": "http://edamontology.org/format_1930",
@@ -70,7 +70,7 @@
                       "s3"
                     ]
                   },
-                  "x-ga4gh-error-message": "Give the URL of a FASTQ file, without spaces, ending in .fastq.gz or .fq.gz, or leave it empty"
+                  "x-ga4gh-error-message": "Give the https or s3 URL of a FASTQ file, without spaces, ending in .fastq.gz or .fq.gz, or leave it empty"
                 },
                 "strandedness": {
                   "type": "string",

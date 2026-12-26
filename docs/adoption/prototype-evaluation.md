@@ -124,8 +124,9 @@ The end-to-end tests of CI (`tests/test_prototype_e2e.py`, over the API
 and in Chrome) also passed against the running stack.
 
 **Since the run,** the testbed starts with one command (`make demo`),
-the stub serves one [seeded workflow](testbed.md#the-seeded-workflows)
-each in CWL, Nextflow and Snakemake next to the WDL demo, and it reads
+the stub serves small [seeded workflows](testbed.md#the-seeded-workflows)
+in CWL, Nextflow (two, one with a sample sheet) and Snakemake next to the
+WDL demo, and it reads
 the files of the checkout on every request, so that edited schemas show
 on reload. The reference run wasn't repeated for these additions; CI's
 end-to-end test covers them on every change (see [How it is
@@ -179,8 +180,8 @@ makes any one deployment a requirement of the profile:
 - **No outputs:** it stops at the run request. The output side of the
   profile is shown by the [end-to-end demo](demo.md) and the [output
   normaliser](../tools/outputs.md), not here.
-- **Small workflows, one file each:** the WDL demo and one [seeded
-  workflow](testbed.md#the-seeded-workflows) each in CWL, Nextflow and
+- **Small workflows, one file each:** the WDL demo and small [seeded
+  workflows](testbed.md#the-seeded-workflows) in CWL, Nextflow (two) and
   Snakemake, each a single primary descriptor, written for the demo, with
   schemas written by hand. Multi-file workflows and the converters are
   tested in the package, not in the stack.

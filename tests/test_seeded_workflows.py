@@ -16,7 +16,6 @@ import contextlib
 import csv
 import io
 import json
-import re
 import shutil
 import threading
 from collections.abc import Iterator
@@ -322,7 +321,9 @@ def test_checked_in_sheet_is_written_by_the_rules() -> None:
     ]
     for row in rows:
         validator.validate(row)
-    # Single-end and paired-end samples, and each strandedness of the sheet
+    # An empty string is an empty cell, as an absent member is
+    validator.validate({**rows[0], "fastq_2": ""})
+    # Single-end and paired-end samples
     assert {"fastq_2" in row for row in rows} == {True, False}
 
 
@@ -331,7 +332,11 @@ def test_checked_in_sheet_is_written_by_the_rules() -> None:
     [
         ({"sample": "has space", "fastq_1": "https://x/a.fq.gz"}, "sample"),
         ({"sample": "a", "fastq_1": "https://x/a.bam"}, "fastq_1"),
-        ({"sample": "a", "fastq_1": "https://x/a.fq.gz", "fastq_2": ""}, "fastq_2"),
+        (
+            {"sample": "a", "fastq_1": "https://x/a.fq.gz", "fastq_2": "a b.fq.gz"},
+            "fastq_2",
+        ),
+        ({"sample": "a/b", "fastq_1": "https://x/a.fq.gz"}, "sample"),
         (
             {"sample": "a", "fastq_1": "https://x/a.fq.gz", "strandedness": "up"},
             "strandedness",
@@ -354,14 +359,21 @@ def test_hint_rejects_wrong_rows(row: dict[str, str], pointer: str) -> None:
 
 
 def test_workflow_checks_the_rows_as_the_hint_does() -> None:
-    """Test that the descriptor checks the sample names and strandedness.
+    """Test that the descriptor checks the rows with the hint's rules.
 
     The hint is a hint: the workflow checks the rows itself, with the same
-    pattern and values, before it uses a cell.
+    patterns, schemes and values, before it uses a cell. No test runs
+    Nextflow, so this compares the rules as written in the descriptor.
     """
     columns = sheet_input()["x-ga4gh-tabular-schema"]["items"]["properties"]
     descriptor = (SHEET_WORKFLOW / "main.nf").read_text(encoding="utf-8")
-    match = re.search(r"^    def strandedness = \[(.*)\]$", descriptor, re.MULTILINE)
-    assert match is not None
-    assert re.findall(r"'([a-z]+)'", match.group(1)) == columns["strandedness"]["enum"]
-    assert f"~ /{columns['sample']['pattern']}/" in descriptor
+    assert f"/{columns['sample']['pattern']}/" in descriptor
+    assert f"/{columns['fastq_1']['pattern']}/" in descriptor
+    # fastq_2 has the pattern of fastq_1, or is empty
+    fastq = columns["fastq_1"]["pattern"].removeprefix("^").removesuffix("$")
+    assert columns["fastq_2"]["pattern"] == f"^({fastq})?$"
+    for name in ("fastq_1", "fastq_2"):
+        for scheme in columns[name]["x-ga4gh-file"]["schemes"]:
+            assert f"'{scheme}://'" in descriptor
+    values = ", ".join(f"'{value}'" for value in columns["strandedness"]["enum"])
+    assert f"[{values}]" in descriptor

@@ -14,15 +14,26 @@ params.input = null
 params.outdir = 'results'
 
 // Checks a row with the rules of the sheet's columns, as the IO schema has
-// them: the schema is a hint for clients, so the workflow checks the rows
-// itself, before it uses a cell
+// them (patterns, file schemes, values): the schema is a hint for clients,
+// so the workflow checks the rows itself, before it uses a cell
 def checkRow(Map row) {
     def strandedness = ['auto', 'forward', 'reverse', 'unstranded']
-    if (!(row.sample ==~ /^\S+$/)) {
-        error "A sample name can't be empty or have spaces: '${row.sample}'"
+    def fastq = /^[!-~]+\.f(ast)?q\.gz$/
+    def schemes = ['https://', 's3://']
+    if (!(row.sample ==~ /^[A-Za-z0-9._-]+$/)) {
+        error "A sample name has only letters, digits, dots, underscores and dashes: '${row.sample}'"
     }
-    if (!row.fastq_1) {
-        error "Sample ${row.sample} has no FASTQ file in fastq_1"
+    ['fastq_1', 'fastq_2'].each { column ->
+        def url = row[column]
+        if (!url) {
+            if (column == 'fastq_1') {
+                error "Sample ${row.sample} has no FASTQ file in fastq_1"
+            }
+            return
+        }
+        if (!(url ==~ fastq) || !schemes.any { url.startsWith(it) }) {
+            error "Sample ${row.sample}: ${column} is the https or s3 URL of a FASTQ file, ending in .fastq.gz or .fq.gz"
+        }
     }
     if (!(row.strandedness in strandedness)) {
         error "Sample ${row.sample}: the strandedness is one of ${strandedness.join(', ')}"
@@ -46,6 +57,7 @@ workflow {
     }
     rows = Channel.fromPath(params.input)
         .splitCsv(header: true, strip: true)
+        .ifEmpty { error 'The sample sheet has no rows' }
         .map { row -> checkRow(row) }
     DESCRIBE(rows)
         .collectFile(name: 'samples.txt', storeDir: params.outdir, newLine: true, sort: true)
