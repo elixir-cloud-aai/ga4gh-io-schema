@@ -366,6 +366,7 @@ def test_find_workflows_lists_the_seeded_workflows() -> None:
     assert [path.name for path in found] == [
         "greetings-nextflow",
         "report-snakemake",
+        "samplesheet-nextflow",
         "word-count-cwl",
     ]
 
@@ -414,6 +415,7 @@ def test_stub_serves_the_seeded_workflows() -> None:
         TOOL: ["WDL"],
         "io-schema-greetings": ["NFL"],
         "io-schema-report": ["SMK"],
+        "io-schema-samplesheet": ["NFL"],
         "io-schema-word-count": ["CWL"],
     }
 
@@ -555,7 +557,7 @@ def test_main_serves_seeded_workflows_with_reload(
     assert "/tools/io-schema-word-count/versions/1.0.0" in out
     assert "re-read on every request" in out
     assert servers[0].reload is not None
-    assert len(servers[0].current()) == 4
+    assert len(servers[0].current()) == 5
 
 
 def test_main_without_reload_reads_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -572,5 +574,6 @@ def test_main_without_reload_reads_once(monkeypatch: pytest.MonkeyPatch) -> None
     assert sorted(servers[0].current()) == [
         "io-schema-greetings",
         "io-schema-report",
+        "io-schema-samplesheet",
         "io-schema-word-count",
     ]

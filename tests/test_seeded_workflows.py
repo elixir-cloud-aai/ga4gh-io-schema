@@ -11,7 +11,10 @@ the form host loads it from the TRS stub. ``examples/demo/checksums.py``
 keeps the checksums current.
 """
 
+import codecs
 import contextlib
+import csv
+import io
 import json
 import shutil
 import threading
@@ -24,6 +27,7 @@ import form_host
 import pytest
 import trs_stub
 
+from ga4gh_io_schema.patterns import ValuesValidator
 from ga4gh_io_schema.validator import validate_schema
 from ga4gh_io_schema.wes import build_run_request
 from ga4gh_io_schema.workflow import check_workflow
@@ -31,6 +35,12 @@ from ga4gh_io_schema.workflow import check_workflow
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / "examples" / "workflows"
 SEEDED = sorted(path.parent for path in WORKFLOWS.glob("*/ga4gh-io.schema.json"))
+#: The sample sheet of the seeded Nextflow workflow with a sample sheet, as
+#: its example values give it: the checked-in file, on the default branch.
+SHEET_URL = (
+    "https://raw.githubusercontent.com/elixir-cloud-aai/ga4gh-io-schema/dev/"
+    "examples/workflows/samplesheet-nextflow/samplesheet.csv"
+)
 #: The parameters of the run request of each seeded workflow's values.
 PARAMS = {
     "greetings-nextflow": {
@@ -45,6 +55,9 @@ PARAMS = {
         "notes": "Rendered from an IO schema.",
         "colour": "#2ca02c",
     },
+    "samplesheet-nextflow": {
+        "input": SHEET_URL,
+    },
     "word-count-cwl": {
         "text": {
             "class": "File",
@@ -54,10 +67,12 @@ PARAMS = {
         "unit": "lines",
     },
 }
-#: The descriptor type of each seeded workflow: one per language besides WDL.
+#: The descriptor type of each seeded workflow: at least one per language
+#: besides WDL.
 TYPES = {
     "greetings-nextflow": "NFL",
     "report-snakemake": "SMK",
+    "samplesheet-nextflow": "NFL",
     "word-count-cwl": "CWL",
 }
 
@@ -74,7 +89,7 @@ def read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def test_one_seeded_workflow_per_language() -> None:
+def test_seeded_workflows_and_their_languages() -> None:
     """Test that CWL, Nextflow and Snakemake each have a seeded workflow."""
     types = {
         path.name: read_json(path / "ga4gh-io.schema.json")["x-ga4gh-workflow"][
@@ -219,3 +234,150 @@ def test_host_builds_run_requests_from_the_stub() -> None:
             request = build_run_request(loaded, values, workflow_url=workflow_url)
             assert request["workflow_url"].startswith(workflow_url)
             assert request["workflow_params"] == PARAMS[directory.name]
+
+
+# The seeded workflow with a sample sheet (x-ga4gh-tabular-schema)
+
+#: The directory of the seeded workflow with a sample sheet.
+SHEET_WORKFLOW = WORKFLOWS / "samplesheet-nextflow"
+#: The columns of its sample sheet, in the order of nf-core/rnaseq.
+SHEET_COLUMNS = ["sample", "fastq_1", "fastq_2", "strandedness"]
+
+
+def sheet_input() -> dict[str, Any]:
+    """Read the sample-sheet input of the seeded workflow's IO schema.
+
+    Returns:
+        The schema of the input ``input``.
+    """
+    schema = read_json(SHEET_WORKFLOW / "ga4gh-io.schema.json")
+    sheet: dict[str, Any] = schema["properties"]["inputs"]["properties"]["input"]
+    return sheet
+
+
+def test_sample_sheet_is_a_tabular_file_reference() -> None:
+    """Test that the sheet is a CSV file reference with a tabular hint.
+
+    The shape that "Writing tabular files" of the specification covers: an
+    array of objects with the columns written in place, on a ``text/csv``
+    file reference; without ``schemes``, so that a relative path (an
+    attachment) is allowed.
+    """
+    sheet = sheet_input()
+    assert sheet["x-ga4gh-file"] == {"kind": "file", "mediaType": "text/csv"}
+    hint = sheet["x-ga4gh-tabular-schema"]
+    assert hint["type"] == "array"
+    rows = hint["items"]
+    assert rows["type"] == "object"
+    assert list(rows["properties"]) == SHEET_COLUMNS
+    assert rows["required"] == ["sample", "fastq_1", "strandedness"]
+    assert rows["properties"]["strandedness"]["enum"] == [
+        "auto",
+        "forward",
+        "reverse",
+        "unstranded",
+    ]
+    for name, column in rows["properties"].items():
+        assert column["type"] == "string", name
+        assert column["title"], name
+        assert column["description"], name
+        assert column["x-ga4gh-error-message"], name
+    for name in ("fastq_1", "fastq_2"):
+        assert rows["properties"][name]["x-ga4gh-file"]["kind"] == "file"
+
+
+def test_example_values_name_the_checked_in_sheet() -> None:
+    """Test that the example values point at the sheet of the checkout."""
+    values = read_json(SHEET_WORKFLOW / "values.json")
+    assert values == {"input": SHEET_URL}
+    path = SHEET_URL.split("/ga4gh-io-schema/dev/", 1)[1]
+    assert (ROOT / path) == SHEET_WORKFLOW / "samplesheet.csv"
+    assert sheet_input()["examples"] == [SHEET_URL]
+
+
+def test_checked_in_sheet_is_written_by_the_rules() -> None:
+    """Test that the example sheet is written as the specification says.
+
+    "Writing tabular files": UTF-8 without a byte order mark, a header with
+    the columns in the order of the hint, CRLF after every record, no
+    quotes where none are needed, and rows that the hint accepts (empty
+    cells are absent members).
+    """
+    content = (SHEET_WORKFLOW / "samplesheet.csv").read_bytes()
+    assert not content.startswith(codecs.BOM_UTF8)
+    text = content.decode("utf-8")
+    records = list(csv.reader(io.StringIO(text, newline="")))
+    assert records[0] == SHEET_COLUMNS
+    assert len(records) > 1
+    buffer = io.StringIO(newline="")
+    csv.writer(buffer, lineterminator="\r\n").writerows(records)
+    assert buffer.getvalue() == text
+    validator = ValuesValidator(sheet_input()["x-ga4gh-tabular-schema"]["items"])
+    rows = [
+        {name: cell for name, cell in zip(SHEET_COLUMNS, record, strict=True) if cell}
+        for record in records[1:]
+    ]
+    for row in rows:
+        validator.validate(row)
+    # An empty string is an empty cell, as an absent member is
+    validator.validate({**rows[0], "fastq_2": ""})
+    # Single-end and paired-end samples
+    assert {"fastq_2" in row for row in rows} == {True, False}
+
+
+@pytest.mark.parametrize(
+    ("row", "pointer"),
+    [
+        ({"sample": "has space", "fastq_1": "https://x/a.fq.gz"}, "sample"),
+        ({"sample": "a", "fastq_1": "https://x/a.bam"}, "fastq_1"),
+        (
+            {"sample": "a", "fastq_1": "https://x/a.fq.gz", "fastq_2": "a b.fq.gz"},
+            "fastq_2",
+        ),
+        ({"sample": "a/b", "fastq_1": "https://x/a.fq.gz"}, "sample"),
+        # ECMA-262: $ doesn't match before a final newline (Python's re does)
+        ({"sample": "a\n", "fastq_1": "https://x/a.fq.gz"}, "sample"),
+        (
+            {"sample": "a", "fastq_1": "https://x/a.fq.gz", "strandedness": "up"},
+            "strandedness",
+        ),
+    ],
+)
+def test_hint_rejects_wrong_rows(row: dict[str, str], pointer: str) -> None:
+    """Test that the hint's rules catch wrong cells, as a grid would check.
+
+    Args:
+        row: A row with one wrong cell.
+        pointer: The column of the wrong cell.
+    """
+    row = {"strandedness": "auto", **row}
+    validator = ValuesValidator(sheet_input()["x-ga4gh-tabular-schema"]["items"])
+    errors = list(validator.iter_errors(row))
+    assert [list(error.path) for error in errors] == [[pointer]]
+
+
+def test_workflow_checks_the_rows_as_the_hint_does() -> None:
+    """Test that the descriptor checks the rows with the hint's rules.
+
+    The hint is a hint: the workflow checks the rows itself, with the same
+    patterns, schemes and values, before it uses a cell. No test runs
+    Nextflow, so this compares the rules as written in the descriptor. The
+    hint's patterns don't check schemes: ``x-ga4gh-file`` names them, and
+    the descriptor checks them.
+    """
+    columns = sheet_input()["x-ga4gh-tabular-schema"]["items"]["properties"]
+    descriptor = (SHEET_WORKFLOW / "main.nf").read_text(encoding="utf-8")
+    assert f"/{columns['sample']['pattern']}/" in descriptor
+    assert f"/{columns['fastq_1']['pattern']}/" in descriptor
+    # fastq_2 has the pattern of fastq_1, or is empty
+    fastq = columns["fastq_1"]["pattern"].removeprefix("^").removesuffix("$")
+    assert columns["fastq_2"]["pattern"] == f"^({fastq})?$"
+    for name in ("fastq_1", "fastq_2"):
+        for scheme in columns[name]["x-ga4gh-file"]["schemes"]:
+            assert f"'{scheme}://'" in descriptor
+    assert "['fastq_1', 'fastq_2'].each" in descriptor
+    assert ".ifEmpty { error" in descriptor
+    # File references in cells are absolute URIs, with a host
+    assert "!hasHost(url)" in descriptor
+    values = ", ".join(f"'{value}'" for value in columns["strandedness"]["enum"])
+    assert f"[{values}]" in descriptor

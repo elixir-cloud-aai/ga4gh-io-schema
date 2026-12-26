@@ -50,6 +50,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   keyword is experimental, also as requirement 7 of the form renderer
   class and requirement 8 of the request builder class; the meta-schema is unchanged and validation of tabular files
   stays deferred. (#155)
+- The demo has a fourth seeded workflow, "Sample sheet" (Nextflow,
+  `examples/workflows/samplesheet-nextflow/`): it takes an nf-core-style
+  sample sheet as `input`, a `text/csv` file reference whose columns
+  `sample`, `fastq_1`, `fastq_2` and `strandedness` are described by
+  `x-ga4gh-tabular-schema`, and writes one line per row without reading
+  the FASTQ files. Its example values point at the sheet in the
+  repository, written by "Writing tabular files"; the form shows the sheet
+  as a file field for its URL for now. (#156)
 
 ### Fixed
 
