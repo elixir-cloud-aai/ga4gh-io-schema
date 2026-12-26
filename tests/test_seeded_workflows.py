@@ -377,5 +377,7 @@ def test_workflow_checks_the_rows_as_the_hint_does() -> None:
             assert f"'{scheme}://'" in descriptor
     assert "['fastq_1', 'fastq_2'].each" in descriptor
     assert ".ifEmpty { error" in descriptor
+    # File references in cells are absolute URIs, with a host
+    assert "!hasHost(url)" in descriptor
     values = ", ".join(f"'{value}'" for value in columns["strandedness"]["enum"])
     assert f"[{values}]" in descriptor

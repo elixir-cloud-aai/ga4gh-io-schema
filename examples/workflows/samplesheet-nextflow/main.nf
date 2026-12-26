@@ -11,7 +11,6 @@
 nextflow.enable.dsl = 2
 
 params.input = null
-params.outdir = 'results'
 
 // Checks a row with the rules of the sheet's columns, as the IO schema has
 // them (patterns, file schemes, values): the schema is a hint for clients,
@@ -31,7 +30,7 @@ def checkRow(Map row) {
             }
             return
         }
-        if (!(url ==~ fastq) || !schemes.any { url.toLowerCase().startsWith(it) }) {
+        if (!(url ==~ fastq) || !schemes.any { url.toLowerCase().startsWith(it) } || !hasHost(url)) {
             error "Sample ${row.sample}: ${column} is the https or s3 URL of a FASTQ file, ending in .fastq.gz or .fq.gz"
         }
     }
@@ -39,6 +38,15 @@ def checkRow(Map row) {
         error "Sample ${row.sample}: the strandedness is one of ${strandedness.join(', ')}"
     }
     return row
+}
+
+// Tells whether a value is an absolute URI with a host (for s3, the bucket)
+def hasHost(String url) {
+    try {
+        return new URI(url).host as boolean
+    } catch (URISyntaxException ignored) {
+        return false
+    }
 }
 
 process DESCRIBE {
@@ -55,10 +63,11 @@ workflow {
     if (!params.input) {
         error 'Give a sample sheet with --input'
     }
-    rows = Channel.fromPath(params.input)
-        .splitCsv(header: true, strip: true)
+    // The sheet as given, without glob patterns; cells as written, untrimmed
+    rows = Channel.fromPath(params.input, glob: false)
+        .splitCsv(header: true)
         .ifEmpty { error 'The sample sheet has no rows' }
         .map { row -> checkRow(row) }
     DESCRIBE(rows)
-        .collectFile(name: 'samples.txt', storeDir: params.outdir, newLine: true, sort: true)
+        .collectFile(name: 'samples.txt', storeDir: 'results', newLine: true, sort: true)
 }

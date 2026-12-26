@@ -11,7 +11,7 @@
     "checksum": [
       {
         "type": "sha-256",
-        "checksum": "124524f76f87d960ad323711658e00c4b898d79c9f0ccb0dcf46cfd5fdfe60ea"
+        "checksum": "d092dbeabc871d6c75a8e6b7ac8d99a23bec8dcddf986906f0a041280de0017b"
       }
     ]
   },
@@ -97,13 +97,6 @@
           "examples": [
             "https://raw.githubusercontent.com/elixir-cloud-aai/ga4gh-io-schema/dev/examples/workflows/samplesheet-nextflow/samplesheet.csv"
           ]
-        },
-        "outdir": {
-          "type": "string",
-          "title": "Output directory",
-          "description": "Where the run writes the list of samples.",
-          "default": "results",
-          "x-ga4gh-hidden": true
         }
       },
       "required": [
