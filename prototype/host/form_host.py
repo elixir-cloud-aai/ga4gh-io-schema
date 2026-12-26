@@ -73,7 +73,7 @@ STATIC = {
     "/io-schema-form.js": ("io-schema-form.js", "text/javascript; charset=utf-8"),
     "/tabs.js": ("tabs.js", "text/javascript; charset=utf-8"),
 }
-#: Largest request body that the host reads, in bytes.
+#: Largest request body that the host reads, in bytes; also in ``app.js``.
 MAX_BODY = 1024 * 1024
 #: Largest answer of a TRS or WES that the host reads, in bytes.
 MAX_ANSWER = 16 * 1024 * 1024
@@ -89,6 +89,8 @@ IN_PLACE_LISTS = ("allOf", "anyOf", "oneOf")
 SCHEMA_NAME = "ga4gh-io.schema.json"
 #: Error of an empty cell in a required column of a sample sheet.
 CELL_REQUIRED = "A value is required."
+#: Error of a cell whose column has a reference that the host doesn't follow.
+DYNAMIC_REFERENCE = "The schema uses '$dynamicRef', which the host doesn't support."
 #: Error of a request for the schema when no workflow is picked.
 PICK_A_WORKFLOW = "Pick a workflow: the host serves no default schema."
 #: Names of the host in requests that are accepted, besides its address.
@@ -487,12 +489,10 @@ def attach_sheets(
         nonlocal count
         chain = _references(scope)
         if isinstance(value, dict):
-            properties = _keyword(chain, "properties") or ({}, None)
+            properties, resolver = _keyword(chain, "properties") or ({}, None)
             return {
-                name: replace(
-                    _descend(properties[1], properties[0][name]), item, [*path, name]
-                )
-                if name in properties[0]
+                name: replace(_descend(resolver, properties[name]), item, [*path, name])
+                if name in properties
                 else item
                 for name, item in value.items()
             }
@@ -576,10 +576,14 @@ def _keyword(chain: Iterable[Scope], keyword: str) -> Scope | None:
 def _sheet(chain: Sequence[Scope]) -> tuple[Scope, str] | None:
     """Tell whether an input is a sample sheet that the host can write.
 
-    The same conditions as those of ``tableOf`` in ``form.js``: a CSV or TSV
-    file without compression, whose hint describes the rows as an array of
-    objects with named ``properties``, written in place; and without
-    ``schemes``, which would rule out the relative path of an attachment.
+    A CSV or TSV file without compression, whose hint describes the rows as
+    an array of objects with named ``properties``, written in place; and
+    without ``schemes``, which would rule out the relative path of an
+    attachment. The form offers a table for fewer sheets: ``tableOf`` in
+    ``form.js`` also needs a control for every column, and an input that
+    takes the name of the file. The annotations may come from a part of the
+    schema that the profile doesn't check (e.g., a reference into a
+    ``default``), so their types are checked here.
 
     Args:
         chain: The schemas of the input (see :func:`_references`).
@@ -592,20 +596,20 @@ def _sheet(chain: Sequence[Scope]) -> tuple[Scope, str] | None:
     if hint is None or annotation is None:
         return None
     file, table = annotation[0], hint[0]
-    if (
-        file["kind"] != "file"
-        or file.get("mediaType") not in MEDIA_TYPES
-        or "compression" in file
-        or "schemes" in file
-    ):
+    if not isinstance(file, dict) or file.get("kind") != "file":
+        return None
+    media_type = file.get("mediaType")
+    if not isinstance(media_type, str) or media_type not in MEDIA_TYPES:
+        return None
+    if "compression" in file or "schemes" in file:
         return None
     items = table.get("items") if isinstance(table, dict) else None
     if not isinstance(items, dict) or table.get("type") != "array":
         return None
     names = items.get("properties")
-    if items.get("type") != "object" or not names or "" in names:
+    if items.get("type") != "object" or not isinstance(names, dict):
         return None
-    return hint, file["mediaType"]
+    return (hint, media_type) if names and "" not in names else None
 
 
 def _columns(hint: Scope) -> dict[str, dict[str, Any]]:
@@ -649,28 +653,34 @@ def _row_errors(
         True, registry=registry, format_checker=Draft202012Validator.FORMAT_CHECKER
     )
     columns = _descend(hint[1], hint[0]["items"])[0]["properties"]
-    errors: list[tuple[list[str | int], str]] = []
+    # Without duplicates, in order
+    errors: dict[tuple[tuple[str | int, ...], str], None] = {}
     failures = validator.descend(rows, hint[0], resolver=hint[1])
     for error in sorted(failures, key=lambda e: list(e.path)):
-        path = list(error.path)
+        path = tuple(error.path)
         message = error_message(hint, path)
         located = [(path, message or error.message)]
         if message is None and error.validator == "required" and len(path) == 1:
             # At the cells, unless the rows have a message of their own
             missing = [n for n in error.validator_value if n not in error.instance]
             if all(name in columns for name in missing):
-                located = [([*path, name], CELL_REQUIRED) for name in missing]
-        errors.extend(item for item in located if item not in errors)
-    failed = [path for path, _ in errors]
+                located = [((*path, name), CELL_REQUIRED) for name in missing]
+        errors.update(dict.fromkeys(located))
+    failed = {path for path, _ in errors}
     for index, row in enumerate(rows):
         for name, cell in row.items() if isinstance(row, dict) else ():
-            if not isinstance(cell, str) or [index, name] in failed:
+            if not isinstance(cell, str) or (index, name) in failed:
                 continue
             for subschema, resolver in _in_place(
                 _children(_in_place(_children(_in_place([hint]), index)), name)
             ):
+                if "$dynamicRef" in subschema:
+                    # It could lead to a file reference; refused, as in
+                    # the translation of the other values
+                    errors[((index, name), DYNAMIC_REFERENCE)] = None
+                    break
                 annotation = subschema.get("x-ga4gh-file")
-                if annotation is None or any(
+                if not isinstance(annotation, dict) or any(
                     validator.descend(cell, subschema, resolver=resolver)
                 ):
                     continue
@@ -679,9 +689,9 @@ def _row_errors(
                 try:
                     check_file_value(annotation, cell, allowed)
                 except TranslationError as exc:
-                    errors.append(([index, name], exc.message))
+                    errors[((index, name), exc.message)] = None
                     break
-    return errors
+    return [(list(path), message) for path, message in errors]
 
 
 def submit_run(

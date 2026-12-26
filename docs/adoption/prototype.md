@@ -164,7 +164,9 @@ right columns, controls and messages, and for the file that the workflow
 reads, written by the [rules of the
 profile](../specification/keywords.md#writing-tabular-files): no spreadsheet
 program, and no upload before the run. The hint stays a hint: these checks
-are a convenience of the client, and no server checks the rows.
+are a convenience of the client, and don't replace those of the execution
+side, which has to check the [file references in the
+rows](../specification/files.md#file-references-in-tabular-files).
 
 Don't enter sensitive data: the cells are part of the request, and a WES
 keeps them where it keeps its requests (see [Known

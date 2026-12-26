@@ -413,6 +413,73 @@ def test_user_fills_in_a_sample_sheet_in_the_browser() -> None:
     )
 
 
+def test_cells_of_other_types_and_errors_of_rows_in_the_browser() -> None:
+    """Test cells that the seeded sheet lacks, and errors without a cell.
+
+    The test edits the schema of the sheet in the checkout and restores it,
+    as :func:`test_edited_schema_shows_without_a_restart` does.
+    """
+    sync_api = _sync_api()
+    channel = os.environ.get("PROTOTYPE_BROWSER_CHANNEL")
+    path = WORKFLOWS / "samplesheet-nextflow" / "ga4gh-io.schema.json"
+    original = path.read_bytes()
+    schema = json.loads(original)
+    hint = schema["properties"]["inputs"]["properties"]["input"][
+        "x-ga4gh-tabular-schema"
+    ]
+    hint["items"] = {
+        "type": "object",
+        "properties": {
+            "n": {"type": "integer", "title": "Number"},
+            "on": {"type": "boolean", "title": "On", "default": True},
+            "flag": {"type": "boolean", "title": "Flag"},
+            "day": {"type": "string", "format": "date", "title": "Day"},
+        },
+        "required": ["n"],
+        "x-ga4gh-error-message": "Give a number",
+    }
+    try:
+        path.write_text(json.dumps(schema), "utf-8")
+        with sync_api.sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel=channel)
+            try:
+                page = browser.new_page()
+                page.goto(f"{HOST}/{pick(schema)}")
+                form = page.locator("io-schema-form")
+                submit = form.get_by_role("button", name="Submit")
+                form.get_by_role("radio", name="Fill in a table").check()
+                # The message of the rows has no cell: it names the row
+                submit.click()
+                form.get_by_text("Row 1: Give a number", exact=True).wait_for()
+                form.get_by_role("textbox", name="Number * Row 1").fill("7")
+                form.get_by_role("checkbox", name="On Row 1").uncheck()
+                form.get_by_role("combobox", name="Flag Row 1").select_option("true")
+                form.locator("tbody input[type=date]").first.fill("2026-12-26")
+                add = form.get_by_role("button", name="Add row")
+                add.click()
+                form.get_by_role("textbox", name="Number * Row 2").fill("8")
+                submit.click()
+                page.wait_for_selector("#attachments pre")
+                content = page.locator("#attachments pre").text_content()
+                # The focus moves to the next row's button, then to "Add row"
+                form.get_by_role("button", name="Remove row 1").click()
+                focused = "document.activeElement.getAttribute('aria-label')"
+                assert page.evaluate(focused) == "Remove row 1"
+                form.get_by_role("button", name="Remove row 1").click()
+                assert page.evaluate("document.activeElement.textContent") == "Add row"
+                # Values that the host wouldn't read are refused with a message
+                add.click()
+                number = form.get_by_role("textbox", name="Number * Row 1")
+                number.evaluate("(e) => { e.value = 'x'.repeat(2 ** 20); }")
+                submit.click()
+                form.get_by_text("too large to send").wait_for()
+            finally:
+                browser.close()
+    finally:
+        path.write_bytes(original)
+    assert content == "n,on,flag,day\r\n7,false,true,2026-12-26\r\n8,true,,\r\n"
+
+
 def test_edited_schema_shows_without_a_restart() -> None:
     """Test the "play around" path: an edit of the checkout is served at once.
 

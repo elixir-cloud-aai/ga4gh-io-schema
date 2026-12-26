@@ -15,6 +15,7 @@ import copy
 import csv
 import io
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -409,6 +410,60 @@ def test_schemas_that_cant_be_used_are_errors() -> None:
     schema = sheet_schema({"a": {"pattern": "("}})
     _, _, errors = build(schema, {"sheet": [{"a": "x"}]})
     assert "regular expression" in errors[0]["message"]
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        {"type": "string", "x-ga4gh-file": 5, "x-ga4gh-tabular-schema": {}},
+        {"type": "string", "x-ga4gh-file": {}, "x-ga4gh-tabular-schema": {}},
+        {
+            "type": "string",
+            "x-ga4gh-file": {"kind": "file", "mediaType": []},
+            "x-ga4gh-tabular-schema": {},
+        },
+    ],
+)
+def test_malformed_annotations_describe_no_sheet(target: dict[str, Any]) -> None:
+    """Test annotations that the profile didn't check, behind a reference."""
+    schema = sheet_schema({"a": {}}, defs={"d": {"default": target}})
+    inputs = schema["properties"]["inputs"]["properties"]
+    inputs["sheet"] = {"$ref": "#/$defs/d/default"}
+    _, _, errors = build(schema, {"sheet": ["u"]})
+    assert [error["pointer"] for error in errors] == ["/sheet"]
+
+
+def test_malformed_annotations_of_columns_are_ignored() -> None:
+    """Test an annotation of a column that the profile didn't check."""
+    schema = sheet_schema(
+        {"a": {"$ref": "#/$defs/d/default"}},
+        defs={"d": {"default": {"x-ga4gh-file": 5}}},
+    )
+    _, attachments, errors = build(schema, {"sheet": [{"a": "u"}]})
+    assert errors == []
+    assert attachments[0].content == "a\r\nu\r\n"
+
+
+def test_dynamic_references_of_columns_are_refused() -> None:
+    """Test that a file reference can't hide behind ``$dynamicRef``."""
+    file = {"type": "string", "x-ga4gh-file": {"kind": "file", "schemes": ["https"]}}
+    schema = sheet_schema(
+        {"a": {"type": "string", "$dynamicRef": "#/$defs/f"}}, defs={"f": file}
+    )
+    _, _, errors = build(schema, {"sheet": [{"a": "file:///etc/passwd"}]})
+    assert [error["pointer"] for error in errors] == ["/sheet/0/a"]
+    assert "$dynamicRef" in errors[0]["message"]
+
+
+def test_many_errors_are_collected_in_linear_time() -> None:
+    """Test that rows with errors don't take quadratic time.
+
+    With list lookups, these rows took about a minute.
+    """
+    start = time.perf_counter()
+    _, _, errors = build(SCHEMA, {"input": [{}] * 12000})
+    assert len(errors) == 36000
+    assert time.perf_counter() - start < 30
 
 
 def test_values_that_arent_an_object_are_left_to_validation() -> None:

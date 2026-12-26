@@ -76,17 +76,26 @@ if (schema.errors) {
   document.querySelector("#panel-inputs").removeAttribute("tabindex");
 }
 
+// Largest request body that the host reads, in bytes (`MAX_BODY` of
+// form_host.py). Checked here, as the host closes the connection on larger
+// ones, and its answer may get lost
+const MAX_BODY = 1024 * 1024;
+
 // Posts JSON to the host; a failure (network, or an answer that isn't JSON)
 // becomes an error of the request as a whole.
 async function post(path, body) {
+  const data = new Blob([JSON.stringify(body)]);
+  if (data.size > MAX_BODY) {
+    return { errors: [{ pointer: "", message: "The values are too large to send (over 1 MiB)." }] };
+  }
   try {
     const answer = await fetch(`${path}${pick}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: data,
     });
     const reply = await answer.json();
-    // Refused as a whole, e.g., too large
+    // Refused as a whole, e.g., from a foreign origin
     return reply.msg ? { errors: [{ pointer: "", message: reply.msg }] } : reply;
   } catch (error) {
     return { errors: [{ pointer: "", message: `The host failed: ${error}` }] };

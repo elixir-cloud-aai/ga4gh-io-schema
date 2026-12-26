@@ -370,6 +370,61 @@ describe("sample sheets", () => {
     assert.deepEqual(cellForError(field, "/sheet/0/a~1b"), { row: 0, column: 1 });
   });
 
+  test("survive schemas that refer to themselves", () => {
+    // A column that refers back to the sheet is a file reference as any other
+    const [column] = sheet({ a: { $ref: "#/properties/inputs/properties/sheet" } }).table.columns;
+    assert.equal(column.control, "file");
+    assert.equal(column.table, undefined);
+    const root = {
+      $defs: { n: { type: "object", properties: { c: { $ref: "#/$defs/n" } } } },
+      properties: {
+        inputs: {
+          properties: {
+            sheet: {
+              type: "string",
+              "x-ga4gh-file": { kind: "file", mediaType: "text/csv" },
+              "x-ga4gh-tabular-schema": {
+                type: "array",
+                items: { type: "object", properties: { c: { $ref: "#/$defs/n" } } },
+              },
+            },
+          },
+        },
+      },
+    };
+    assert.equal(describeFields(root, root.properties.inputs)[0].table, undefined);
+  });
+
+  test("keep integers that a number can't hold as text", () => {
+    const field = sheet({ i: { type: "integer" }, n: { type: "number" } });
+    assert.deepEqual(parseValue(field, [["12345678901234567890", "1e20"], [" 9007199254740991 ", ""]]), [
+      { i: "12345678901234567890", n: 1e20 },
+      { i: 9007199254740991 },
+    ]);
+  });
+
+  test("aren't offered if the input can't take the name of the file", () => {
+    const root = (keywords) => ({
+      properties: {
+        s: {
+          type: "string",
+          "x-ga4gh-file": { kind: "file", mediaType: "text/csv" },
+          "x-ga4gh-tabular-schema": {
+            type: "array",
+            items: { type: "object", properties: { a: { type: "string" } } },
+          },
+          ...keywords,
+        },
+      },
+    });
+    const table = (keywords) => describeFields({}, root(keywords))[0].table;
+    assert.ok(table({ pattern: "^\\S+\\.csv$" }));
+    assert.equal(table({ pattern: "^https://" }), undefined);
+    assert.equal(table({ pattern: "(" }), undefined);
+    assert.equal(table({ enum: ["https://example.org/a.csv"] }), undefined);
+    assert.equal(table({ const: "https://example.org/a.csv" }), undefined);
+  });
+
   test("find the cell of an error", () => {
     assert.deepEqual(cellForError(input, "/input/0/sample"), { row: 0, column: 0 });
     assert.deepEqual(cellForError(input, "/input/12/strandedness"), { row: 12, column: 3 });

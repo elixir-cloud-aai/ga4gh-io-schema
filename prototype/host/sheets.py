@@ -13,6 +13,8 @@ are, also those that a spreadsheet program would run as a formula: changing
 them would change what the workflow reads.
 """
 
+import csv
+import io
 import math
 import re
 from collections.abc import Mapping, Sequence
@@ -33,8 +35,6 @@ MEDIA_TYPES = {
 CONTROL = re.compile(r"[\x00-\x09\x0b\x0c\x0e-\x1f\x7f]")
 #: What splits a field or a record of a TSV file, which has no quoting.
 TSV_BREAK = re.compile(r"[\t\r\n]")
-#: What makes a field of a CSV file need quotes.
-CSV_SPECIAL = re.compile(r'[,"\r\n]')
 
 #: Location of a cell in the rows (index and column), or ``()`` for the file.
 Location = tuple[str | int, ...]
@@ -213,22 +213,7 @@ def write_sheet(
         raise SheetError(errors)
     if media_type != "text/csv":
         return "".join("\t".join(record) + "\n" for record in records)
-    return "".join(_csv_record(record) + "\r\n" for record in records)
-
-
-def _csv_record(fields: Sequence[str]) -> str:
-    """Write a record of a CSV file, without its line break.
-
-    Args:
-        fields: The fields.
-
-    Returns:
-        The fields, separated by commas and quoted where needed; ``""`` for
-        a single empty field, so that the record isn't an empty line.
-    """
-    if list(fields) == [""]:
-        return '""'
-    return ",".join(
-        '"' + field.replace('"', '""') + '"' if CSV_SPECIAL.search(field) else field
-        for field in fields
-    )
+    # Quotes only where needed, and a single empty field as `""`
+    buffer = io.StringIO(newline="")
+    csv.writer(buffer, lineterminator="\r\n").writerows(records)
+    return buffer.getvalue()

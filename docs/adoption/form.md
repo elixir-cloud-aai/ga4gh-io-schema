@@ -180,7 +180,9 @@ descriptions under them.
   host can attach: `mediaType` `text/csv` or `text/tab-separated-values`,
   no `compression`, no `schemes` (which rule out a relative path), and rows
   that are objects with `properties` written in place. The form also needs
-  columns that hold one value, not lists, objects or values of any type.
+  columns that hold one value, not lists, objects or values of any type, and
+  an input that takes the name of the file (no `enum` or `const`, and no
+  `pattern` that rejects it).
   All other file references get the URL field only.
 - **Checks:** the host checks the rows against the hint before it builds
   the request, and each error shows in its cell: the
@@ -191,8 +193,12 @@ descriptions under them.
   cell, but one of the row schema does (see [Error
   messages](../specification/keywords.md#error-messages)); it is shown for
   the row. File references in cells must be absolute URIs with a scheme of
-  the column's `schemes` and of the allow-list (`--allow-scheme`). This is
-  a convenience of the client: nothing checks the rows on the server.
+  the column's `schemes` and of the allow-list (`--allow-scheme`). Whole
+  numbers beyond 2^53 are an error in an `integer` column, because the
+  browser would round them. The checks are a convenience of the client: the
+  profile doesn't require a server to validate the rows, but the execution
+  side still has to check the file references in them (see [File references
+  in tabular files](../specification/files.md#file-references-in-tabular-files)).
 - **The file:** the host writes the rows to `samplesheet.csv` (or `.tsv`;
   further sheets are `samplesheet-2.csv` and so on) and sets the input to
   this relative path. Cells are written as they are and quoted where the
@@ -270,7 +276,7 @@ What the proof of concept leaves out, on purpose:
   client without a Python backend would validate with a [JavaScript
   validator](../tools/javascript.md) instead.
 - **Plain controls:** file references are text fields for a URL or path
-  (no DRS or S3 pickers); `time` and `date-time` are text fields; a colour,
+  (no DRS or S3 pickers), or a table for a sample sheet; `time` and `date-time` are text fields; a colour,
   once rendered, always has a value; arrays of strings or numbers are text
   areas with one value per line; arrays of objects, objects without
   `properties`, and unions other than those with a file reference are text
@@ -281,7 +287,7 @@ What the proof of concept leaves out, on purpose:
 - **Tests:** the unit tests cover the host and the logic of the form
   (`form.js`). The rendering in a browser (`io-schema-form.js`, `app.js`) is
   covered by the [end-to-end test](prototype.md#test-it) only for the demo
-  workflow and the sample sheet; the rest was checked by hand.
+  workflow and sample sheets; the rest was checked by hand.
 - **Descriptions** with `"x-ga4gh-description-format": "markdown"` are shown
   as plain text, which the guide allows.
 - **Error messages:** the host looks for the message in every branch of the

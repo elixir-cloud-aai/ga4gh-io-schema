@@ -113,9 +113,10 @@ const CELL_CONTROLS = {
  * Describe the table that users can fill in instead of giving the URL of a
  * tabular file, from its `x-ga4gh-tabular-schema`: only for the hints and
  * files that "Writing tabular files" of the profile covers and that the host
- * can write (`_sheet` in `form_host.py` has the same conditions). The columns
- * are in the order of `JSON.parse`: as written in the schema, except for
- * names that are array indices, which authors should not use.
+ * can write (see `_sheet` in `form_host.py`), and only if every column has a
+ * control for a cell and the input takes the name of the file. The columns are
+ * in the order of `JSON.parse`: as written in the schema, except for names
+ * that are array indices, which authors should not use.
  *
  * @param {object} root The IO schema.
  * @param {object} schema The input's schema, with references resolved.
@@ -128,15 +129,37 @@ function tableOf(root, schema) {
   if (file?.kind !== "file" || !TABULAR.includes(file.mediaType)) return undefined;
   // The file is attached by its relative path, which `schemes` rules out
   if (file.compression !== undefined || file.schemes !== undefined) return undefined;
+  if (!takesFileName(schema)) return undefined;
   const items = hint?.items;
   if (hint?.type !== "array" || items?.type !== "object" || !items.properties) return undefined;
   const names = Object.keys(items.properties);
   if (!names.length || names.includes("")) return undefined;
-  const columns = describeFields(root, items).map((column) => ({
+  // One level only: columns have no columns, and schemas can refer to
+  // themselves
+  const columns = describeMembers(root, items).map((column) => ({
     ...column,
     control: CELL_CONTROLS[column.control],
   }));
   return columns.every((column) => column.control) ? { columns } : undefined;
+}
+
+/**
+ * Tell whether an input takes the names that the host gives to files. Users
+ * couldn't correct an error of a name that they never see.
+ *
+ * @param {object} schema The input's schema, with references resolved.
+ * @returns {boolean} Whether its keywords allow the names.
+ */
+function takesFileName(schema) {
+  if (schema.enum !== undefined || schema.const !== undefined) return false;
+  if (schema.pattern === undefined) return true;
+  const extension = schema["x-ga4gh-file"].mediaType === "text/csv" ? "csv" : "tsv";
+  try {
+    const pattern = new RegExp(schema.pattern, "u");
+    return ["samplesheet", "samplesheet-2"].every((name) => pattern.test(`${name}.${extension}`));
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -153,6 +176,25 @@ function tableOf(root, schema) {
  * @returns {Array<object>} The fields.
  */
 export function describeFields(root, schema, path = [], defaults = undefined) {
+  return describeMembers(root, schema, path, defaults).map((field) => {
+    if (field.control === "object") {
+      field.children = describeFields(root, field.schema, field.path, field.defaultValue);
+    }
+    if (field.control === "file") field.table = tableOf(root, field.schema);
+    return field;
+  });
+}
+
+/**
+ * Describe the fields of an object schema without what is nested in them.
+ *
+ * @param {object} root The IO schema.
+ * @param {object} schema An object schema.
+ * @param {Array<string>} [path] Location of the object in the values.
+ * @param {object} [defaults] Default of the object, from an enclosing schema.
+ * @returns {Array<object>} The fields, without `children` and `table`.
+ */
+function describeMembers(root, schema, path = [], defaults = undefined) {
   const object = resolve(root, schema);
   const required = new Set(object.required ?? []);
   const objectDefaults = object.default ?? defaults;
@@ -162,7 +204,7 @@ export function describeFields(root, schema, path = [], defaults = undefined) {
     const defaultValue = resolved.default ?? objectDefaults?.[name];
     const isRequired = required.has(name);
     const control = controlOf(resolved, root);
-    const field = {
+    return {
       name,
       path: [...path, name],
       label: typeof resolved.title === "string" ? resolved.title : name,
@@ -175,11 +217,6 @@ export function describeFields(root, schema, path = [], defaults = undefined) {
       defaultValue,
       schema: resolved,
     };
-    if (control === "object") {
-      field.children = describeFields(root, resolved, field.path, defaultValue);
-    }
-    if (control === "file") field.table = tableOf(root, resolved);
-    return field;
   });
 }
 
@@ -243,7 +280,14 @@ export function parseValue(field, raw) {
  * @returns {object} The row, without the columns whose cells are empty.
  */
 function parseRow(columns, cells) {
-  const members = columns.map((column, index) => [column.name, parseValue(column, cells[index])]);
+  const members = columns.map((column, index) => {
+    const value = parseValue(column, cells[index]);
+    // A rounded integer would be written to the file without an error: kept
+    // as text, which validation reports
+    const rounded =
+      typeOf(column.schema) === "integer" && Number.isInteger(value) && !Number.isSafeInteger(value);
+    return [column.name, rounded && column.control === "number" ? cells[index].trim() : value];
+  });
   // `fromEntries` defines members, so that `__proto__` is a name as any other
   return Object.fromEntries(members.filter(([, value]) => value !== undefined));
 }

@@ -64,7 +64,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   input to its relative path (`samplesheet.csv`) and attaches the file to
   the run request (`workflow_attachment`), which the page shows. The cells
   are part of the request: no sensitive data. A WES that drops attachments
-  can't run it. The package and the profile are unchanged. (#157)
+  can't run it. The page also shows why the host refuses a request as a
+  whole (for example, over 1 MiB of values). The package and the profile
+  are unchanged. (#157)
 
 ### Fixed
 
