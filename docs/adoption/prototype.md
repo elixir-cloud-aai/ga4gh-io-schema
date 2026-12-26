@@ -206,9 +206,9 @@ python prototype/host/form_host.py --trs-url http://127.0.0.1:8080/ga4gh/trs/v2
   it doesn't follow a run or show its outputs. The [end-to-end
   demo](demo.md) normalises the outputs of a run with the [output
   normaliser](../tools/outputs.md).
-- **Small workflows:** the stub serves the WDL demo and one small seeded
-  workflow each in CWL, Nextflow and Snakemake, each a single file; none
-  of them is run.
+- **Small workflows:** the stub serves the WDL demo and small seeded
+  workflows in CWL, Nextflow (two, one with a sample sheet) and Snakemake,
+  each a single file; none of them is run.
 - **No security:** no authentication of its users, no TLS, no credentials
   sent to a TRS, and none to a WES unless `WES_TOKEN` or `WES_TOKEN_FILE`
   is set; the ports are bound to `127.0.0.1`. Keep it there: with a token,

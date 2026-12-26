@@ -7,4 +7,7 @@
 # same for the seeded workflows (examples/demo/checksums.py).
 examples/demo/demo.wdl text eol=lf
 examples/workflows/** text eol=lf
+# Sample sheets are written as the profile's "Writing tabular files" says
+# (CSV with CRLF after every record): keep their bytes as they are
+examples/workflows/*/samplesheet.csv -text
 examples/demo/data/*.bam binary

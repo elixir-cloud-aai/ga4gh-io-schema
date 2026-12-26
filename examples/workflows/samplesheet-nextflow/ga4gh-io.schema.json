@@ -1,0 +1,131 @@
+{
+  "$schema": "https://raw.githubusercontent.com/elixir-cloud-aai/ga4gh-io-schema/main/schemas/ga4gh-io-profile.schema.json",
+  "title": "Sample sheet",
+  "description": "Lists the samples of an nf-core-style sample sheet, with their strandedness and whether their reads are paired. Reads only the sheet, not the FASTQ files.",
+  "x-ga4gh-workflow": {
+    "trs_tool_id": "io-schema-samplesheet",
+    "trs_version_id": "1.0.0",
+    "descriptor_type": "NFL",
+    "descriptor_type_version": "DSL2",
+    "primary_descriptor_path": "main.nf",
+    "checksum": [
+      {
+        "type": "sha-256",
+        "checksum": "5ea4bf4f0ff990f0a0108a5a77ce3935bd0d8c010c50289d023391e5f5b67b74"
+      }
+    ]
+  },
+  "type": "object",
+  "properties": {
+    "inputs": {
+      "type": "object",
+      "properties": {
+        "input": {
+          "type": "string",
+          "title": "Sample sheet",
+          "description": "A CSV file with a header and one row per sequencing run of a sample, by its URL or by its path among the files attached to the run.",
+          "x-ga4gh-file": {
+            "kind": "file",
+            "mediaType": "text/csv"
+          },
+          "x-ga4gh-tabular-schema": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sample": {
+                  "type": "string",
+                  "title": "Sample",
+                  "description": "The name of the sample. Rows with the same name are runs of the same sample.",
+                  "pattern": "^\\S+$",
+                  "x-ga4gh-error-message": "A sample name can't be empty or have spaces"
+                },
+                "fastq_1": {
+                  "type": "string",
+                  "title": "Reads 1",
+                  "description": "The FASTQ file of the first reads, gzip-compressed, by its URL.",
+                  "pattern": "^\\S+\\.f(ast)?q\\.gz$",
+                  "x-ga4gh-file": {
+                    "kind": "file",
+                    "ontology": "http://edamontology.org/format_1930",
+                    "compression": "gzip",
+                    "schemes": [
+                      "https",
+                      "s3"
+                    ]
+                  },
+                  "x-ga4gh-error-message": "Give the URL of a FASTQ file, without spaces, ending in .fastq.gz or .fq.gz"
+                },
+                "fastq_2": {
+                  "type": "string",
+                  "title": "Reads 2",
+                  "description": "The FASTQ file of the second reads, gzip-compressed, by its URL. Leave it empty for single-end reads.",
+                  "pattern": "^\\S+\\.f(ast)?q\\.gz$",
+                  "x-ga4gh-file": {
+                    "kind": "file",
+                    "ontology": "http://edamontology.org/format_1930",
+                    "compression": "gzip",
+                    "schemes": [
+                      "https",
+                      "s3"
+                    ]
+                  },
+                  "x-ga4gh-error-message": "Give the URL of a FASTQ file, without spaces, ending in .fastq.gz or .fq.gz, or leave it empty"
+                },
+                "strandedness": {
+                  "type": "string",
+                  "title": "Strandedness",
+                  "description": "The strandedness of the library; auto lets the workflow infer it.",
+                  "enum": [
+                    "auto",
+                    "forward",
+                    "reverse",
+                    "unstranded"
+                  ],
+                  "x-ga4gh-error-message": "The strandedness is auto, forward, reverse or unstranded"
+                }
+              },
+              "required": [
+                "sample",
+                "fastq_1",
+                "strandedness"
+              ]
+            },
+            "minItems": 1,
+            "x-ga4gh-error-message": "Give at least one row"
+          },
+          "examples": [
+            "https://raw.githubusercontent.com/elixir-cloud-aai/ga4gh-io-schema/dev/examples/workflows/samplesheet-nextflow/samplesheet.csv"
+          ]
+        },
+        "outdir": {
+          "type": "string",
+          "title": "Output directory",
+          "description": "Where the run writes the list of samples.",
+          "default": "results",
+          "x-ga4gh-hidden": true
+        }
+      },
+      "required": [
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    "outputs": {
+      "type": "object",
+      "properties": {
+        "samples": {
+          "type": "string",
+          "title": "Samples",
+          "description": "One line per row of the sheet: the sample, its strandedness and whether its reads are paired.",
+          "x-ga4gh-file": {
+            "kind": "file",
+            "mediaType": "text/plain"
+          },
+          "x-ga4gh-output-glob": "results/samples.txt"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,52 @@
+// SPDX-FileCopyrightText: 2026 ELIXIR On-Cloud <cloud-service@elixir-europe.org>
+//
+// SPDX-License-Identifier: Apache-2.0
+
+// A seeded workflow of the demo (see docs/adoption/testbed.md): reads an
+// nf-core-style sample sheet (sample,fastq_1,fastq_2,strandedness, as
+// nf-core/rnaseq has it) and writes one line per row, with the sample, its
+// strandedness and whether its reads are paired. It reads only the sheet,
+// never the FASTQ files, so that it runs anywhere without data. Never run
+// by the testbed.
+nextflow.enable.dsl = 2
+
+params.input = null
+params.outdir = 'results'
+
+// Checks a row with the rules of the sheet's columns, as the IO schema has
+// them: the schema is a hint for clients, so the workflow checks the rows
+// itself, before it uses a cell
+def checkRow(Map row) {
+    def strandedness = ['auto', 'forward', 'reverse', 'unstranded']
+    if (!(row.sample ==~ /^\S+$/)) {
+        error "A sample name can't be empty or have spaces: '${row.sample}'"
+    }
+    if (!row.fastq_1) {
+        error "Sample ${row.sample} has no FASTQ file in fastq_1"
+    }
+    if (!(row.strandedness in strandedness)) {
+        error "Sample ${row.sample}: the strandedness is one of ${strandedness.join(', ')}"
+    }
+    return row
+}
+
+process DESCRIBE {
+    input:
+    val row
+    output:
+    val line
+    exec:
+    def reads = row.fastq_2 ? 'paired-end' : 'single-end'
+    line = "${row.sample}: ${row.strandedness}, ${reads}"
+}
+
+workflow {
+    if (!params.input) {
+        error 'Give a sample sheet with --input'
+    }
+    rows = Channel.fromPath(params.input)
+        .splitCsv(header: true, strip: true)
+        .map { row -> checkRow(row) }
+    DESCRIBE(rows)
+        .collectFile(name: 'samples.txt', storeDir: params.outdir, newLine: true, sort: true)
+}
