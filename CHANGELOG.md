@@ -43,8 +43,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   columns are the `properties` of the rows in the order written in the
   schema document, with a header of their names; RFC 4180 CSV (comma,
   CRLF, double quotes) for `text/csv` and unquoted TSV (tab, LF) for
-  `text/tab-separated-values`, in UTF-8; strings as they are, numbers in
-  JSON syntax, `true`/`false`, empty cells for absent and `null` values,
+  `text/tab-separated-values`, in UTF-8; strings as they are, numbers as
+  RFC 8785 writes them, `true`/`false`, empty cells for absent and `null` values,
   no arrays or objects; delivered as a WES attachment with a relative path
   or uploaded and given by its URI. Recommendations (SHOULD) while the
   keyword is experimental, also as requirement 7 of the form renderer

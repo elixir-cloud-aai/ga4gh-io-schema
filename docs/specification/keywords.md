@@ -36,8 +36,8 @@ vectors. Reading and validating tabular files is not covered here.
 
 **Shape.** The rules apply to a hint that describes the rows as an array of
 objects: `"type": "array"` with `items` an object schema whose `properties`
-are written in place (not through `$ref` or applicators such as `allOf`), on
-a file reference whose `mediaType` is `text/csv` or
+are written in place (not through `$ref` or applicators such as `allOf`) and
+name at least one column, none of them empty (`""`), on a file reference whose `mediaType` is `text/csv` or
 `text/tab-separated-values`. Clients SHOULD NOT offer to write files for
 other hints or other media types, whose columns or dialect these rules don't
 define. If the file reference has `compression`, the client compresses the
@@ -48,7 +48,9 @@ which the user entered them, with typed JSON values (for example, the number
 `2`, not the string `"2"`). Clients SHOULD validate the rows against the
 hint (with the semantics of [Dialect and validation of
 values](meta-schema.md#dialect-and-validation-of-values)) before they write
-the file, and SHOULD NOT write rows that fail. This checks what the user
+the file, with the limits of [Regular expressions and size
+limits](../security.md#regular-expressions-and-size-limits) for the patterns
+of the hint, and SHOULD NOT write rows that fail. This checks what the user
 entered in the client; it doesn't download or read a file (see [Tabular data
 and cloud sovereignty](#tabular-data-and-cloud-sovereignty)).
 
@@ -104,8 +106,12 @@ which readers may skip: in CSV, the client writes that field as `""`; in
 TSV, it can't, and SHOULD reject such a row. A client SHOULD NOT write a TSV
 file in which a header name or a cell contains a tab, CR or LF, which would
 split the field or the record; it rejects the value instead, as a failure of
-the row, so that the user can correct it. The file is UTF-8, without a byte
-order mark. Where the client declares the media type of the file (for
+the row, so that the user can correct it. In both dialects, clients SHOULD
+reject header names and cells with other control characters (U+0000 to
+U+001F, except CR and LF in CSV, and U+007F), which readers handle
+differently. The file is UTF-8, without a byte order mark: the grammar of
+RFC 4180 has ASCII characters only, and its `charset` parameter allows
+other character sets. Where the client declares the media type of the file (for
 example, in `Content-Type` when it uploads the file), it uses `text/csv;
 charset=utf-8; header=present` or `text/tab-separated-values;
 charset=utf-8`.
@@ -116,7 +122,7 @@ charset=utf-8`.
 | ----- | ----- |
 | string | the string as it is, encoded by the dialect |
 | integer | decimal digits, with a leading `-` if negative, without `+`, leading zeros, fraction or exponent (for example, `-12`) |
-| number | the number in the syntax of JSON numbers ([RFC 8259, Section 6](https://www.rfc-editor.org/rfc/rfc8259#section-6)), as JSON serialisers write it (for example, `0.5`, `1e+21`) |
+| number | the number as [RFC 8785, Section 3.2.2.3](https://www.rfc-editor.org/rfc/rfc8785#section-3.2.2.3) serialises it (the shortest form that reads back as the same IEEE 754 double, as ECMAScript writes numbers), so that clients write the same text (for example, `0.5`, `1e+21`, `-0.000001`, `1e-7`); a number that is an integer is written as one (`2`, not `2.0`) |
 | boolean | `true` or `false`, in lowercase |
 | `null`, or a member that the row doesn't have | an empty cell |
 | array or object | none: the row is rejected |
@@ -129,6 +135,13 @@ NOT allow `null` in columns, and SHOULD NOT rely on the difference between
 an empty string and an absent value. File references in cells are absolute
 URIs, as [File references in tabular
 files](files.md#file-references-in-tabular-files) requires.
+
+Clients write cells as they are, also those that start with `=`, `+`, `-`
+or `@`: changing them (for example, with a leading `'`) would change the
+data that the workflow reads. Spreadsheet software may run such cells as
+formulas when a person opens the file, so clients that offer the written
+file for download SHOULD warn that it is meant for the workflow and may
+contain formulas.
 
 **Delivery.** The written file reaches the run in one of two ways, without a
 change of WES:
@@ -148,7 +161,10 @@ change of WES:
 * **By upload:** the client stores the file where the deployment allows it
   (for example, an object store or a DRS server) and sets the input to its
   absolute URI, with a scheme in `schemes` of the file reference, if it has
-  `schemes`, and on the deployment's allow-list.
+  `schemes`, and on the deployment's allow-list. The URI SHOULD be unique to
+  the submission and not be overwritten until the run has staged the file
+  (for example, a new object name per run, or a DRS object, which doesn't
+  change), so that a later upload can't replace the rows of an earlier run.
 
 Either way, the input value is checked as any other file reference value
 (see [Values](files.md#values)), and the file references in the rows stay
