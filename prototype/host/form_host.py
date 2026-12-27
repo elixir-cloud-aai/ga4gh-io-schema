@@ -667,18 +667,21 @@ def _row_errors(
                 located = [((*path, name), CELL_REQUIRED) for name in missing]
         errors.update(dict.fromkeys(located))
     failed = {path for path, _ in errors}
+    sheet_scopes = _in_place([hint])
     for index, row in enumerate(rows):
+        row_scopes = _in_place(_children(sheet_scopes, index))
         for name, cell in row.items() if isinstance(row, dict) else ():
             if not isinstance(cell, str) or (index, name) in failed:
                 continue
-            for subschema, resolver in _in_place(
-                _children(_in_place(_children(_in_place([hint]), index)), name)
+            cell_scopes = _in_place(_children(row_scopes, name))
+            if any(
+                "$dynamicRef" in s for s, _ in sheet_scopes + row_scopes + cell_scopes
             ):
-                if "$dynamicRef" in subschema:
-                    # It could lead to a file reference; refused, as in
-                    # the translation of the other values
-                    errors[((index, name), DYNAMIC_REFERENCE)] = None
-                    break
+                # It could lead to a file reference; refused, as in the
+                # translation of the other values
+                errors[((index, name), DYNAMIC_REFERENCE)] = None
+                continue
+            for subschema, resolver in cell_scopes:
                 annotation = subschema.get("x-ga4gh-file")
                 if not isinstance(annotation, dict) or any(
                     validator.descend(cell, subschema, resolver=resolver)

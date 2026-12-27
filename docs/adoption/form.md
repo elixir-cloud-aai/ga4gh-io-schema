@@ -182,7 +182,7 @@ descriptions under them.
   that are objects with `properties` written in place. The form also needs
   columns that hold one value, not lists, objects or values of any type, and
   an input that takes the name of the file (no `enum` or `const`, and no
-  `pattern` that rejects it).
+  `pattern` or length limit that rejects it).
   All other file references get the URL field only.
 - **Checks:** the host checks the rows against the hint before it builds
   the request, and each error shows in its cell: the

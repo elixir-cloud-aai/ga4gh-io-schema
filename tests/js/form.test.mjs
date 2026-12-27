@@ -423,6 +423,9 @@ describe("sample sheets", () => {
     assert.equal(table({ pattern: "(" }), undefined);
     assert.equal(table({ enum: ["https://example.org/a.csv"] }), undefined);
     assert.equal(table({ const: "https://example.org/a.csv" }), undefined);
+    assert.ok(table({ minLength: 1, maxLength: 17 }));
+    assert.equal(table({ minLength: 16 }), undefined);
+    assert.equal(table({ maxLength: 16 }), undefined);
   });
 
   test("find the cell of an error", () => {

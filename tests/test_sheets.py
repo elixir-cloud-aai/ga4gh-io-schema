@@ -455,6 +455,22 @@ def test_dynamic_references_of_columns_are_refused() -> None:
     assert "$dynamicRef" in errors[0]["message"]
 
 
+@pytest.mark.parametrize("level", ["rows", "row"])
+def test_dynamic_references_around_columns_are_refused(level: str) -> None:
+    """Test that the schemas of a row and of all rows are checked as well."""
+    file = {"type": "string", "x-ga4gh-file": {"kind": "file", "schemes": ["https"]}}
+    row = {"type": "object", "properties": {"a": file}}
+    target = row if level == "row" else {"type": "array", "items": row}
+    schema = sheet_schema({"a": {"type": "string"}}, defs={"r": target})
+    hint = schema["properties"]["inputs"]["properties"]["sheet"][
+        "x-ga4gh-tabular-schema"
+    ]
+    (hint["items"] if level == "row" else hint)["$dynamicRef"] = "#/$defs/r"
+    _, _, errors = build(schema, {"sheet": [{"a": "file:///etc/passwd"}]})
+    assert [error["pointer"] for error in errors] == ["/sheet/0/a"]
+    assert "$dynamicRef" in errors[0]["message"]
+
+
 def test_many_errors_are_collected_in_linear_time() -> None:
     """Test that rows with errors don't take quadratic time.
 

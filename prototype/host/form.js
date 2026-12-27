@@ -152,11 +152,14 @@ function tableOf(root, schema) {
  */
 function takesFileName(schema) {
   if (schema.enum !== undefined || schema.const !== undefined) return false;
-  if (schema.pattern === undefined) return true;
   const extension = schema["x-ga4gh-file"].mediaType === "text/csv" ? "csv" : "tsv";
+  const names = [`samplesheet.${extension}`, `samplesheet-2.${extension}`];
+  const { minLength = 0, maxLength = Infinity } = schema;
+  if (names.some((name) => name.length < minLength || name.length > maxLength)) return false;
+  if (schema.pattern === undefined) return true;
   try {
     const pattern = new RegExp(schema.pattern, "u");
-    return ["samplesheet", "samplesheet-2"].every((name) => pattern.test(`${name}.${extension}`));
+    return names.every((name) => pattern.test(name));
   } catch {
     return false;
   }
