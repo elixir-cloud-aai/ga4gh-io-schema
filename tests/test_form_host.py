@@ -126,6 +126,8 @@ class FakeWes(ThreadingHTTPServer):
         status_answer: Status and body of the answer to
             ``GET /runs/{id}/status``.
         fields: The form fields of the last ``POST /runs``.
+        files: The files of the last ``POST /runs``: field name, file name,
+            media type and content.
         paths: The paths of the requests, in order.
         authorization: The ``Authorization`` headers of the requests, in
             order (``None`` for requests without one).
@@ -143,6 +145,7 @@ class FakeWes(ThreadingHTTPServer):
             b'{"run_id": "run-1", "state": "QUEUED"}',
         )
         self.fields: dict[str, str] = {}
+        self.files: list[tuple[str, str, str, bytes]] = []
         self.paths: list[str] = []
         self.authorization: list[str | None] = []
         self.reason: str | None = None
@@ -163,12 +166,23 @@ class FakeWesHandler(BaseHTTPRequestHandler):
         message = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
             head + body
         )
-        self.server.fields = {
-            str(part.get_param("name", header="content-disposition")): (
-                part.get_content()
-            )
-            for part in message.iter_parts()
-        }
+        self.server.fields = {}
+        self.server.files = []
+        for part in message.iter_parts():
+            name = str(part.get_param("name", header="content-disposition"))
+            filename = part.get_filename()
+            if filename is None:
+                self.server.fields[name] = part.get_content()
+            else:
+                self.server.files.append(
+                    (
+                        name,
+                        filename,
+                        # The parser quotes the parameters
+                        str(part["Content-Type"]).replace('"', ""),
+                        bytes(part.get_payload(decode=True) or b""),
+                    )
+                )
         if self.server.redirect is not None:
             self.send_response(302)
             self.send_header("Location", self.server.redirect)
@@ -558,6 +572,8 @@ CONTRAST_PAIRS = [
     ("muted-fg", "card", 4.5),
     ("muted-fg", "bg", 4.5),
     ("primary", "card", 4.5),
+    # The buttons of a sample sheet while hovered
+    ("primary-hover", "code-bg", 4.5),
     ("primary-fg", "primary", 4.5),
     ("primary-fg", "primary-hover", 4.5),
     ("error", "card", 4.5),
@@ -695,6 +711,7 @@ def test_host_submits_to_the_wes(wes: FakeWes) -> None:
         "workflow_type_version": "1.1",
         "workflow_url": "demo.wdl",
     }
+    assert wes.files == []
 
 
 @pytest.mark.parametrize("answer", [(500, b"{}"), (200, b"no JSON")])
@@ -735,6 +752,51 @@ def test_host_reports_failures_of_the_wes(
         status, _, response = _request(f"{host}/api/runs", b"{}", "POST")
         assert status == 400
     assert wes.paths == ["/ga4gh/wes/v1/runs"]
+
+
+@pytest.mark.parametrize("failure", ["timeout", "lost connection", "502", "504"])
+def test_host_says_that_the_run_may_have_started(
+    wes: FakeWes, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    """Test that without an answer to the request, the outcome is unknown."""
+    wait = threading.Event()
+
+    original = FakeWesHandler._answer
+
+    def answer(handler: FakeWesHandler, *_: Any) -> None:
+        if failure.isdigit():
+            # A gateway without an answer from the WES behind it
+            original(handler, int(failure), b"")
+        if failure == "timeout":
+            wait.wait(10)
+        handler.close_connection = True
+
+    monkeypatch.setattr(FakeWesHandler, "_answer", answer)
+    monkeypatch.setattr(form_host, "TIMEOUT", 0.5)
+    try:
+        with serve(DEMO_SCHEMA, workflow_url="demo.wdl", wes_url=wes.url) as host:
+            body = json.dumps(DEMO_VALUES).encode()
+            status, _, response = _request(f"{host}/api/runs", body, "POST")
+    finally:
+        wait.set()
+    assert status == 502
+    message = json.loads(response)["errors"][0]["message"]
+    assert message.startswith(f"The WES at {wes.url} failed: ")
+    assert message.endswith("The outcome is unknown: the run may have started.")
+    # It has the request
+    assert wes.paths == ["/ga4gh/wes/v1/runs"]
+
+
+@pytest.mark.parametrize("known", ["refused", "rejected"])
+def test_host_doesnt_warn_if_no_run_started(wes: FakeWes, known: str) -> None:
+    """Test that a WES that refuses the run or connection gets no warning."""
+    wes.run_answer = (400, b"{}")
+    url = wes.url if known == "rejected" else "http://127.0.0.1:1/ga4gh/wes/v1"
+    with serve(DEMO_SCHEMA, workflow_url="demo.wdl", wes_url=url) as host:
+        body = json.dumps(DEMO_VALUES).encode()
+        status, _, response = _request(f"{host}/api/runs", body, "POST")
+    assert status == 502
+    assert "may have started" not in response.decode()
 
 
 @pytest.mark.parametrize(

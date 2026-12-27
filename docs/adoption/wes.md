@@ -117,7 +117,7 @@ it imports (`GET .../{type}/files` lists them) as `workflow_attachment`,
 under their paths, and sets `workflow_url` to the relative path of the
 primary descriptor (e.g., `workflows/variant_calling.wdl`). The [form proof
 of concept](form.md) sets such a `workflow_url` when it knows no TRS URL,
-but attaches no files. With attachments, the
+but attaches no workflow files. With attachments, the
 server runs the files as sent; a server that validates requests still gets
 the IO schema from a trusted source, not from the attachments (see
 [Sources of schemas](../security.md#sources-of-schemas)).

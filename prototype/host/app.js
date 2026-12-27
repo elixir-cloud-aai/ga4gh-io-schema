@@ -16,6 +16,7 @@ setUpTabs(document.querySelector('[role="tablist"]'));
 
 const form = document.querySelector("io-schema-form");
 const result = document.querySelector("#request");
+const attachments = document.querySelector("#attachments");
 const submit = document.querySelector("#submit-run");
 const run = document.querySelector("#run");
 const status = document.querySelector("#wes");
@@ -23,6 +24,8 @@ const picker = document.querySelector("#workflow");
 // The picked workflow, passed on to the host with every request
 const pick = location.search;
 let values = null;
+// The number of submissions of the form: answers to an earlier one are late
+let submissions = 0;
 
 let schema, config;
 try {
@@ -75,39 +78,76 @@ if (schema.errors) {
   document.querySelector("#panel-inputs").removeAttribute("tabindex");
 }
 
+// Largest request body that the host reads, in bytes (`MAX_BODY` of
+// form_host.py). Checked here, as the host closes the connection on larger
+// ones, and its answer may get lost
+const MAX_BODY = 1024 * 1024;
+
 // Posts JSON to the host; a failure (network, or an answer that isn't JSON)
 // becomes an error of the request as a whole.
 async function post(path, body) {
+  const data = new Blob([JSON.stringify(body)]);
+  if (data.size > MAX_BODY) {
+    return { errors: [{ pointer: "", message: "The values are too large to send (over 1 MiB)." }] };
+  }
   try {
     const answer = await fetch(`${path}${pick}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: data,
     });
-    return await answer.json();
+    const reply = await answer.json();
+    // Refused as a whole, e.g., from a foreign origin
+    return reply.msg ? { errors: [{ pointer: "", message: reply.msg }] } : reply;
   } catch (error) {
     return { errors: [{ pointer: "", message: `The host failed: ${error}` }] };
   }
 }
 
+// Shows the files that are attached to the run request (`workflow_attachment`).
+// Their content is what the user entered: set as text, never as HTML
+function showAttachments(files) {
+  attachments.replaceChildren(
+    ...files.flatMap((file) => {
+      const name = document.createElement("h3");
+      name.textContent = `Attachment: ${file.name}`;
+      const content = document.createElement("pre");
+      content.textContent = file.content;
+      return [name, content];
+    }),
+  );
+}
+
 form.addEventListener("io-schema-form-submit", async (event) => {
+  submissions += 1;
+  const submission = submissions;
+  // The shown request is outdated: no run of it from here on
+  submit.hidden = true;
+  run.textContent = "";
   const body = await post("api/params", event.detail.values);
+  if (submission !== submissions) return;
   form.showErrors(body.errors ?? []);
   values = body.run_request ? event.detail.values : null;
   result.textContent = body.run_request
     ? JSON.stringify(body.run_request, null, 2)
     : "(none: the values have errors)";
+  showAttachments(body.attachments ?? []);
   submit.hidden = !(config.wes && values);
-  run.textContent = "";
 });
 
 submit.addEventListener("click", async () => {
   submit.disabled = true;
+  const submission = submissions;
   try {
     const body = await post("api/runs", values);
-    run.textContent = body.run_id
-      ? `Run ${body.run_id}: ${body.state ?? "state unknown"}`
-      : (body.errors ?? []).map((error) => error.message).join("\n");
+    // Shown in any case: the run may exist, also if the form was submitted
+    // again in the meantime
+    const earlier = submission === submissions ? "" : "For an earlier request: ";
+    run.textContent = `${earlier}${
+      body.run_id
+        ? `Run ${body.run_id}: ${body.state ?? "state unknown"}`
+        : (body.errors ?? []).map((error) => error.message).join("\n")
+    }`;
   } finally {
     submit.disabled = false;
   }
