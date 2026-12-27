@@ -91,8 +91,9 @@ SCHEMA_NAME = "ga4gh-io.schema.json"
 CELL_REQUIRED = "A value is required."
 #: Added to the failure of a WES that got a run request and didn't answer.
 OUTCOME_UNKNOWN = "The outcome is unknown: the run may have started."
-#: Error of a cell whose column has a reference that the host doesn't follow.
-DYNAMIC_REFERENCE = "The schema uses '$dynamicRef', which the host doesn't support."
+#: Keywords of the schemas of rows that the host doesn't follow. They could
+#: lead to file references, so cells under them are errors.
+UNFOLLOWED = ("contains", "unevaluatedItems", "unevaluatedProperties")
 #: Error of a request for the schema when no workflow is picked.
 PICK_A_WORKFLOW = "Pick a workflow: the host serves no default schema."
 #: Names of the host in requests that are accepted, besides its address.
@@ -676,17 +677,20 @@ def _row_errors(
             if not isinstance(cell, str) or (index, name) in failed:
                 continue
             cell_scopes = _applicable(_children(row_scopes, name), cell, validator)
-            if any(
-                "$dynamicRef" in s for s, _ in sheet_scopes + row_scopes + cell_scopes
-            ):
-                # It could lead to a file reference; refused, as in the
-                # translation of the other values
-                errors[((index, name), DYNAMIC_REFERENCE)] = None
+            unfollowed = _unfollowed(sheet_scopes + row_scopes, cell_scopes)
+            if unfollowed:
+                message = (
+                    f"The schema uses '{unfollowed}', which the host doesn't support."
+                )
+                errors[((index, name), message)] = None
                 continue
-            for subschema, _ in cell_scopes:
-                annotation = subschema.get("x-ga4gh-file")
-                if not isinstance(annotation, dict):
-                    continue
+            annotations = [s.get("x-ga4gh-file") for s, _ in cell_scopes]
+            annotations = [item for item in annotations if isinstance(item, dict)]
+            if len({item.get("kind") for item in annotations}) > 1:
+                message = "File references of different kinds apply to this value."
+                errors[((index, name), message)] = None
+                continue
+            for annotation in annotations:
                 # With `schemes`, paths are rejected
                 annotation = {"schemes": allowed, **annotation}
                 try:
@@ -695,6 +699,29 @@ def _row_errors(
                     errors[((index, name), exc.message)] = None
                     break
     return [(list(path), message) for path, message in errors]
+
+
+def _unfollowed(outer: Iterable[Scope], cell: Iterable[Scope]) -> str | None:
+    """Find a keyword that could lead to file references of a cell unseen.
+
+    Args:
+        outer: The schemas that apply to the rows and to the row.
+        cell: The schemas that apply to the cell.
+
+    Returns:
+        ``$dynamicRef``, which the translation of the other values refuses
+        too, or one of :data:`UNFOLLOWED` with a schema (not ``true`` or
+        ``false``, which name no file reference); else ``None``.
+    """
+    outer = list(outer)
+    for subschema, _ in [*outer, *cell]:
+        if "$dynamicRef" in subschema:
+            return "$dynamicRef"
+    for subschema, _ in outer:
+        for keyword in UNFOLLOWED:
+            if isinstance(subschema.get(keyword), dict):
+                return keyword
+    return None
 
 
 def submit_run(
@@ -758,10 +785,14 @@ def submit_run(
     )
     try:
         answer = _fetch_json(_authorize(post, token))
-    except urllib.error.URLError:
-        # The WES refused the run (HTTPError), or didn't get all of the request
-        raise
     except OSError as exc:
+        # Known: other HTTP errors, by which the WES refuses the run, and
+        # failures to connect or to send the request (URLError). A gateway
+        # sends 502 or 504 if it gets no answer from the WES behind it
+        if isinstance(exc, urllib.error.URLError) and getattr(
+            exc, "code", None
+        ) not in (HTTPStatus.BAD_GATEWAY, HTTPStatus.GATEWAY_TIMEOUT):
+            raise
         raise OSError(f"{exc}. {OUTCOME_UNKNOWN}") from exc
     run_id = answer.get("run_id") if isinstance(answer, dict) else None
     if not isinstance(run_id, str):

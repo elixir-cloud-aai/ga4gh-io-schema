@@ -754,14 +754,19 @@ def test_host_reports_failures_of_the_wes(
     assert wes.paths == ["/ga4gh/wes/v1/runs"]
 
 
-@pytest.mark.parametrize("failure", ["timeout", "lost connection"])
+@pytest.mark.parametrize("failure", ["timeout", "lost connection", "502", "504"])
 def test_host_says_that_the_run_may_have_started(
     wes: FakeWes, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
     """Test that without an answer to the request, the outcome is unknown."""
     wait = threading.Event()
 
+    original = FakeWesHandler._answer
+
     def answer(handler: FakeWesHandler, *_: Any) -> None:
+        if failure.isdigit():
+            # A gateway without an answer from the WES behind it
+            original(handler, int(failure), b"")
         if failure == "timeout":
             wait.wait(10)
         handler.close_connection = True

@@ -197,7 +197,10 @@ descriptions under them.
   the row. File references in cells must be absolute URIs with a scheme of
   the column's `schemes` and of the allow-list (`--allow-scheme`); in a
   schema with conditions, only the file references that apply to the cell
-  count, as for the other inputs. A row with a member that isn't a column
+  count, as for the other inputs. The host refuses text in cells if the
+  schema of the rows has `$dynamicRef`, or a schema in `contains`,
+  `unevaluatedItems` or `unevaluatedProperties`, which it doesn't follow
+  and which could hide a file reference. A row with a member that isn't a column
   (only possible over the API) is an error, so that no value gets lost. Whole
   numbers beyond 2^53 are an error in an `integer` column, because the
   browser would round them. The checks are a convenience of the client: the

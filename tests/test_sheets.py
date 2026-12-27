@@ -517,6 +517,46 @@ def test_file_rules_can_depend_on_the_row(items: dict[str, Any]) -> None:
     assert [error["pointer"] for error in errors] == ["/sheet/1/a"]
 
 
+@pytest.mark.parametrize(
+    ("level", "keywords"),
+    [
+        ("rows", {"contains": {"properties": {"a": FILE}}}),
+        ("rows", {"allOf": [{"unevaluatedItems": {"properties": {"a": FILE}}}]}),
+        ("row", {"allOf": [{"unevaluatedProperties": FILE}]}),
+    ],
+)
+def test_keywords_that_could_hide_file_rules_are_refused(
+    level: str, keywords: dict[str, Any]
+) -> None:
+    """Test that the host fails closed where it doesn't follow a schema."""
+    schema = sheet_schema({"a": {"type": "string"}})
+    hint = schema["properties"]["inputs"]["properties"]["sheet"][
+        "x-ga4gh-tabular-schema"
+    ]
+    (hint["items"] if level == "row" else hint).update(keywords)
+    _, _, errors = build(schema, {"sheet": [{"a": "file:///etc/passwd"}]})
+    assert [error["pointer"] for error in errors] == ["/sheet/0/a"]
+    assert "which the host doesn't support" in errors[0]["message"]
+
+
+def test_closed_rows_are_supported() -> None:
+    """Test that ``false`` for other members or items isn't refused."""
+    schema = sheet_schema(
+        {"a": {"type": "string"}}, items={"unevaluatedProperties": False}
+    )
+    _, [sheet], errors = build(schema, {"sheet": [{"a": "x"}]})
+    assert (sheet.content, errors) == ("a\r\nx\r\n", [])
+
+
+def test_references_to_a_file_and_a_directory_are_refused() -> None:
+    """Test that the kinds that apply to a cell must agree."""
+    directory = {"type": "string", "x-ga4gh-file": {"kind": "directory"}}
+    schema = sheet_schema({"a": {"type": "string", "allOf": [FILE, directory]}})
+    _, _, errors = build(schema, {"sheet": [{"a": "https://x.example/b"}]})
+    assert [error["pointer"] for error in errors] == ["/sheet/0/a"]
+    assert "different kinds" in errors[0]["message"]
+
+
 def test_members_that_arent_columns_are_refused() -> None:
     """Test that no value of a row gets lost without an error."""
     schema = sheet_schema({"a": {"type": "string"}})
