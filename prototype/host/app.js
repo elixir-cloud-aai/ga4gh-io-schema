@@ -24,6 +24,8 @@ const picker = document.querySelector("#workflow");
 // The picked workflow, passed on to the host with every request
 const pick = location.search;
 let values = null;
+// The number of submissions of the form: answers to an earlier one are late
+let submissions = 0;
 
 let schema, config;
 try {
@@ -117,7 +119,13 @@ function showAttachments(files) {
 }
 
 form.addEventListener("io-schema-form-submit", async (event) => {
+  submissions += 1;
+  const submission = submissions;
+  // The shown request is outdated: no run of it from here on
+  submit.hidden = true;
+  run.textContent = "";
   const body = await post("api/params", event.detail.values);
+  if (submission !== submissions) return;
   form.showErrors(body.errors ?? []);
   values = body.run_request ? event.detail.values : null;
   result.textContent = body.run_request
@@ -125,16 +133,21 @@ form.addEventListener("io-schema-form-submit", async (event) => {
     : "(none: the values have errors)";
   showAttachments(body.attachments ?? []);
   submit.hidden = !(config.wes && values);
-  run.textContent = "";
 });
 
 submit.addEventListener("click", async () => {
   submit.disabled = true;
+  const submission = submissions;
   try {
     const body = await post("api/runs", values);
-    run.textContent = body.run_id
-      ? `Run ${body.run_id}: ${body.state ?? "state unknown"}`
-      : (body.errors ?? []).map((error) => error.message).join("\n");
+    // Shown in any case: the run may exist, also if the form was submitted
+    // again in the meantime
+    const earlier = submission === submissions ? "" : "For an earlier request: ";
+    run.textContent = `${earlier}${
+      body.run_id
+        ? `Run ${body.run_id}: ${body.state ?? "state unknown"}`
+        : (body.errors ?? []).map((error) => error.message).join("\n")
+    }`;
   } finally {
     submit.disabled = false;
   }

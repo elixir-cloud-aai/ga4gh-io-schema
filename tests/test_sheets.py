@@ -182,7 +182,7 @@ def test_csv_is_quoted_only_where_needed() -> None:
     columns: dict[str, Any] = {"a": {}, 'b"': {}}
     rows = [
         {'b"': 'x"y', "a": "1,2"},
-        {"a": "line\nbreak", "other": "not written"},
+        {"a": "line\nbreak"},
         {"a": " =cmd|' /C calc'!A0"},
     ]
     text = sheets.write_sheet(columns, rows, CSV)
@@ -469,6 +469,75 @@ def test_dynamic_references_around_columns_are_refused(level: str) -> None:
     _, _, errors = build(schema, {"sheet": [{"a": "file:///etc/passwd"}]})
     assert [error["pointer"] for error in errors] == ["/sheet/0/a"]
     assert "$dynamicRef" in errors[0]["message"]
+
+
+FILE = {"type": "string", "x-ga4gh-file": {"kind": "file"}}
+
+
+@pytest.mark.parametrize(
+    ("column", "cell", "refused"),
+    [
+        # Only the branch that applies to the cell counts
+        ({"if": {"pattern": ":"}, "then": FILE}, "plain", False),
+        ({"if": {"pattern": ":"}, "then": FILE}, "file:///x", True),
+        ({"if": {"pattern": ":"}, "else": FILE}, "plain", True),
+        ({"if": FILE}, "plain", True),
+        ({"not": {**FILE, "pattern": ":"}}, "plain", False),
+        ({"anyOf": [{"allOf": [FILE], "pattern": ":"}, {}]}, "plain", False),
+        ({"anyOf": [{"allOf": [FILE], "pattern": ":"}, {}]}, "file:///x", True),
+        ({"oneOf": [{"allOf": [FILE], "pattern": ":"}, {}]}, "plain", False),
+        ({"allOf": [FILE]}, "plain", True),
+    ],
+)
+def test_file_rules_of_cells_apply_as_in_the_translation(
+    column: dict[str, Any], cell: str, refused: bool
+) -> None:
+    """Test that file rules count only where their schema applies."""
+    schema = sheet_schema({"a": {"type": "string", **column}})
+    _, _, errors = build(schema, {"sheet": [{"a": cell}]})
+    assert [error["pointer"] for error in errors] == ["/sheet/0/a"] * refused
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        {
+            "if": {"properties": {"kind": {"const": "url"}}, "required": ["kind"]},
+            "then": {"properties": {"a": FILE}},
+        },
+        {"dependentSchemas": {"url": {"properties": {"a": FILE}}}},
+    ],
+)
+def test_file_rules_can_depend_on_the_row(items: dict[str, Any]) -> None:
+    """Test that conditions of a row are checked for each row."""
+    text = {"type": "string"}
+    schema = sheet_schema({"kind": text, "url": text, "a": text}, items=items)
+    rows = [{"kind": "name", "a": "plain"}, {"kind": "url", "url": "x", "a": "plain"}]
+    _, _, errors = build(schema, {"sheet": rows})
+    assert [error["pointer"] for error in errors] == ["/sheet/1/a"]
+
+
+def test_members_that_arent_columns_are_refused() -> None:
+    """Test that no value of a row gets lost without an error."""
+    schema = sheet_schema({"a": {"type": "string"}})
+    rows = [{"a": "x"}, {"a": "x", "b": 1, "c": None}, {"a": "x", "d": ""}]
+    request, attachments, errors = build(schema, {"sheet": rows})
+    assert (request, attachments) == (None, [])
+    assert [error["pointer"] for error in errors] == ["/sheet/1"]
+    assert "'b', 'c'" in errors[0]["message"]
+
+
+def test_boolean_cells_can_be_empty() -> None:
+    """Test that an empty cell isn't ``false``, whatever the default."""
+    columns = {
+        "a": {"type": "boolean", "default": True},
+        "b": {"type": "boolean", "default": False},
+    }
+    schema = sheet_schema(columns, items={"required": ["b"]})
+    _, [sheet], errors = build(schema, {"sheet": [{"b": False}]})
+    assert (sheet.content, errors) == ("a,b\r\n,false\r\n", [])
+    _, _, errors = build(schema, {"sheet": [{"a": True}]})
+    assert errors == [{"pointer": "/sheet/0/b", "message": "A value is required."}]
 
 
 def test_many_errors_are_collected_in_linear_time() -> None:

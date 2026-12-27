@@ -452,12 +452,16 @@ def test_cells_of_other_types_and_errors_of_rows_in_the_browser() -> None:
                 submit.click()
                 form.get_by_text("Row 1: Give a number", exact=True).wait_for()
                 form.get_by_role("textbox", name="Number * Row 1").fill("7")
-                form.get_by_role("checkbox", name="On Row 1").uncheck()
+                on = form.get_by_role("combobox", name="On Row 1")
+                assert on.input_value() == "true"
+                on.select_option("false")
                 form.get_by_role("combobox", name="Flag Row 1").select_option("true")
                 form.locator("tbody input[type=date]").first.fill("2026-12-26")
                 add = form.get_by_role("button", name="Add row")
                 add.click()
                 form.get_by_role("textbox", name="Number * Row 2").fill("8")
+                # A default can be emptied
+                form.get_by_role("combobox", name="On Row 2").select_option("")
                 submit.click()
                 page.wait_for_selector("#attachments pre")
                 content = page.locator("#attachments pre").text_content()
@@ -477,7 +481,68 @@ def test_cells_of_other_types_and_errors_of_rows_in_the_browser() -> None:
                 browser.close()
     finally:
         path.write_bytes(original)
-    assert content == "n,on,flag,day\r\n7,false,true,2026-12-26\r\n8,true,,\r\n"
+    assert content == "n,on,flag,day\r\n7,false,true,2026-12-26\r\n8,,,\r\n"
+
+
+def test_late_answers_dont_replace_newer_ones_in_the_browser() -> None:
+    """Test overlapping submissions, and a run of an earlier request.
+
+    The browser holds the answers back; the WES is one that it makes up.
+    """
+    sync_api = _sync_api()
+    channel = os.environ.get("PROTOTYPE_BROWSER_CHANNEL")
+    held: list[Any] = []
+
+    with sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel=channel)
+        try:
+            page = browser.new_page()
+
+            def hold(action: Any) -> Any:
+                """Do what sends a request, and return the request held back."""
+                count = len(held)
+                action()
+                for _ in range(100):
+                    if len(held) > count:
+                        return held[-1]
+                    page.wait_for_timeout(50)
+                raise AssertionError("no request was sent")
+
+            page.route("**/api/params*", lambda route: held.append(route))
+            page.route("**/api/runs*", lambda route: held.append(route))
+            config = {**call("/api/config")[1], "wes": True}
+            page.route("**/api/config", lambda route: route.fulfill(json=config))
+            page.goto(f"{HOST}/{pick(SHEET)}")
+            form = page.locator("io-schema-form")
+            url = form.get_by_role("textbox", name="Sample sheet *", exact=True)
+            submit = form.get_by_role("button", name="Submit")
+            send = page.locator("#submit-run")
+            shown = page.locator("#request")
+            url.fill("https://x.example/old.csv")
+            old = hold(submit.click)
+            url.fill("https://x.example/new.csv")
+            new = hold(submit.click)
+            new.continue_()
+            page.wait_for_selector("#request:has-text('new.csv')")
+            with page.expect_response("**/api/params*"):
+                old.continue_()
+            page.wait_for_timeout(300)
+            assert "new.csv" in shown.inner_text()
+            # The run is one of the shown request; a newer request keeps the
+            # answer, as the run exists, but doesn't claim it
+            run = hold(send.click)
+            assert "new.csv" in (run.request.post_data or "")
+            url.fill("https://x.example/newest.csv")
+            newest = hold(submit.click)
+            assert send.is_hidden()
+            run.fulfill(json={"run_id": "run-1", "state": "QUEUED"})
+            page.get_by_text("For an earlier request: Run run-1: QUEUED").wait_for()
+            newest.continue_()
+            page.wait_for_selector("#request:has-text('newest.csv')")
+            assert "run-1" in page.locator("#run").inner_text()
+            assert send.is_enabled()
+        finally:
+            browser.close()
 
 
 def test_edited_schema_shows_without_a_restart() -> None:

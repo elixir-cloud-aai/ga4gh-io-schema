@@ -182,14 +182,15 @@ def write_sheet(
     Args:
         columns: The schema of each column, by its name, in the order of
             the columns.
-        rows: The rows; members that aren't columns are not written.
+        rows: The rows.
         media_type: ``text/csv`` or ``text/tab-separated-values``.
 
     Returns:
         The text of the file.
 
     Raises:
-        SheetError: If the file can't hold a column name or a cell.
+        SheetError: If the file can't hold a column name or a cell, or a row
+            has a member that isn't a column.
     """
     errors: list[tuple[Location, str]] = []
     for name in columns:
@@ -199,6 +200,9 @@ def write_sheet(
             errors.append(((), f"The column {name!r} can't be written: {exc}"))
     records = [list(columns)]
     for index, row in enumerate(rows):
+        others = ", ".join(repr(name) for name in row if name not in columns)
+        if others:
+            errors.append(((index,), f"The sheet has no columns for {others}."))
         record = []
         for name, column in columns.items():
             try:

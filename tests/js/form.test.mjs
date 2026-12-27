@@ -338,7 +338,7 @@ describe("sample sheets", () => {
     }).table;
     assert.deepEqual(
       columns.map((column) => column.control),
-      ["select", "number", "text", "number", "boolean-select", "checkbox", "date"],
+      ["select", "number", "text", "number", "boolean-select", "boolean-select", "date"],
     );
   });
 
@@ -357,10 +357,13 @@ describe("sample sheets", () => {
     // A URL stays a URL
     assert.equal(parseValue(input, "https://example.org/s.csv"), "https://example.org/s.csv");
     const typed = sheet({ n: { type: "integer" }, flag: { type: "boolean", default: false } });
-    assert.deepEqual(parseValue(typed, [["2", false], ["two", true]]), [
+    assert.deepEqual(parseValue(typed, [["2", "false"], ["two", "true"], ["3", ""]]), [
       { n: 2, flag: false },
       { n: "two", flag: true },
+      { n: 3 },
     ]);
+    // Prefilled with the default, but it can be emptied
+    assert.equal(formatValue(typed.table.columns[1], false), "false");
   });
 
   test("keep columns with special names", () => {
@@ -423,9 +426,43 @@ describe("sample sheets", () => {
     assert.equal(table({ pattern: "(" }), undefined);
     assert.equal(table({ enum: ["https://example.org/a.csv"] }), undefined);
     assert.equal(table({ const: "https://example.org/a.csv" }), undefined);
-    assert.ok(table({ minLength: 1, maxLength: 17 }));
+    assert.ok(table({ minLength: 1, maxLength: 15 }));
     assert.equal(table({ minLength: 16 }), undefined);
-    assert.equal(table({ maxLength: 16 }), undefined);
+    assert.equal(table({ maxLength: 14 }), undefined);
+    // Keywords that may restrict the name further aren't evaluated
+    const branch = { pattern: "^https://" };
+    for (const keywords of [
+      { allOf: [branch] },
+      { anyOf: [branch] },
+      { oneOf: [branch] },
+      { not: branch },
+      { if: {}, then: branch },
+      { $dynamicRef: "#/$defs/x" },
+    ]) {
+      assert.equal(table(keywords), undefined, JSON.stringify(keywords));
+    }
+  });
+
+  test("are offered only if the input takes the names of all sheets", () => {
+    // The host numbers the files over all sheets, at any depth
+    const schema = {
+      type: "string",
+      "x-ga4gh-file": { kind: "file", mediaType: "text/csv" },
+      "x-ga4gh-tabular-schema": {
+        type: "array",
+        items: { type: "object", properties: { a: { type: "string" } } },
+      },
+    };
+    const strict = { ...schema, pattern: "^samplesheet(-2)?\\.csv$" };
+    const tsv = { ...schema, "x-ga4gh-file": { kind: "file", mediaType: "text/tab-separated-values" } };
+    const nested = (properties) => ({ type: "object", properties });
+    const two = describeFields({}, { properties: { strict, group: nested({ tsv }) } });
+    assert.ok(two[0].table);
+    assert.ok(two[1].children[0].table);
+    const three = describeFields({}, { properties: { strict, group: nested({ tsv, schema }) } });
+    assert.equal(three[0].table, undefined);
+    assert.ok(three[1].children[0].table);
+    assert.ok(three[1].children[1].table);
   });
 
   test("find the cell of an error", () => {

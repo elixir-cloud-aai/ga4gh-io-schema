@@ -91,13 +91,14 @@ const TABULAR = ["text/csv", "text/tab-separated-values"];
 
 /**
  * The controls of cells, by the control that the form would use: one line
- * where the form has more room, and no colour picker, which can't be empty.
+ * where the form has more room, and no colour picker or checkbox, which can't
+ * be empty.
  * Controls that aren't listed (lists, objects, JSON) don't fit a cell, which
  * holds one value.
  */
 const CELL_CONTROLS = {
   "boolean-select": "boolean-select",
-  checkbox: "checkbox",
+  checkbox: "boolean-select",
   color: "text",
   date: "date",
   file: "file",
@@ -114,8 +115,8 @@ const CELL_CONTROLS = {
  * tabular file, from its `x-ga4gh-tabular-schema`: only for the hints and
  * files that "Writing tabular files" of the profile covers and that the host
  * can write (see `_sheet` in `form_host.py`), and only if every column has a
- * control for a cell and the input takes the name of the file. The columns are
- * in the order of `JSON.parse`: as written in the schema, except for names
+ * control for a cell (`describeFields` also checks the name of the file). The
+ * columns are in the order of `JSON.parse`: as written in the schema, except for names
  * that are array indices, which authors should not use.
  *
  * @param {object} root The IO schema.
@@ -129,7 +130,6 @@ function tableOf(root, schema) {
   if (file?.kind !== "file" || !TABULAR.includes(file.mediaType)) return undefined;
   // The file is attached by its relative path, which `schemes` rules out
   if (file.compression !== undefined || file.schemes !== undefined) return undefined;
-  if (!takesFileName(schema)) return undefined;
   const items = hint?.items;
   if (hint?.type !== "array" || items?.type !== "object" || !items.properties) return undefined;
   const names = Object.keys(items.properties);
@@ -143,17 +143,25 @@ function tableOf(root, schema) {
   return columns.every((column) => column.control) ? { columns } : undefined;
 }
 
+/** Keywords that may reject the name of a file, and that the form doesn't evaluate. */
+const UNCHECKED = ["enum", "const", "allOf", "anyOf", "oneOf", "not", "if", "$ref", "$dynamicRef"];
+
 /**
  * Tell whether an input takes the names that the host gives to files. Users
  * couldn't correct an error of a name that they never see.
  *
  * @param {object} schema The input's schema, with references resolved.
+ * @param {number} count The number of sheets of the form: the host numbers
+ *   the files over all of them, in the order of the values.
  * @returns {boolean} Whether its keywords allow the names.
  */
-function takesFileName(schema) {
-  if (schema.enum !== undefined || schema.const !== undefined) return false;
+function takesFileNames(schema, count) {
+  if (UNCHECKED.some((keyword) => schema[keyword] !== undefined)) return false;
   const extension = schema["x-ga4gh-file"].mediaType === "text/csv" ? "csv" : "tsv";
-  const names = [`samplesheet.${extension}`, `samplesheet-2.${extension}`];
+  const names = Array.from(
+    { length: count },
+    (_, index) => `samplesheet${index ? `-${index + 1}` : ""}.${extension}`,
+  );
   const { minLength = 0, maxLength = Infinity } = schema;
   if (names.some((name) => name.length < minLength || name.length > maxLength)) return false;
   if (schema.pattern === undefined) return true;
@@ -179,13 +187,21 @@ function takesFileName(schema) {
  * @returns {Array<object>} The fields.
  */
 export function describeFields(root, schema, path = [], defaults = undefined) {
-  return describeMembers(root, schema, path, defaults).map((field) => {
-    if (field.control === "object") {
-      field.children = describeFields(root, field.schema, field.path, field.defaultValue);
-    }
-    if (field.control === "file") field.table = tableOf(root, field.schema);
-    return field;
-  });
+  const sheets = [];
+  const describe = (...object) =>
+    describeMembers(root, ...object).map((field) => {
+      if (field.control === "object") {
+        field.children = describe(field.schema, field.path, field.defaultValue);
+      }
+      if (field.control === "file") field.table = tableOf(root, field.schema);
+      if (field.table) sheets.push(field);
+      return field;
+    });
+  const fields = describe(schema, path, defaults);
+  for (const field of sheets) {
+    if (!takesFileNames(field.schema, sheets.length)) field.table = undefined;
+  }
+  return fields;
 }
 
 /**
@@ -229,7 +245,7 @@ function describeMembers(root, schema, path = [], defaults = undefined) {
  * so that validation reports it.
  *
  * @param {object} field The field.
- * @param {string|boolean|Array<string>|Array<Array<string|boolean>>} raw The
+ * @param {string|boolean|Array<string>|Array<Array<string>>} raw The
  *   control's value: text, the state of a checkbox, the indexes of the
  *   chosen options, or the values of the cells of a table, by row.
  * @returns {*} The value; the rows of a table as objects, without the
@@ -278,8 +294,8 @@ export function parseValue(field, raw) {
  * Turn the cells of a row into an object.
  *
  * @param {Array<object>} columns The columns.
- * @param {Array<string|boolean>} cells The values of the controls, in the
- *   order of the columns.
+ * @param {Array<string>} cells The values of the controls, in the order of
+ *   the columns.
  * @returns {object} The row, without the columns whose cells are empty.
  */
 function parseRow(columns, cells) {

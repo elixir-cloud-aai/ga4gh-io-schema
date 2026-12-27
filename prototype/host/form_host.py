@@ -89,6 +89,8 @@ IN_PLACE_LISTS = ("allOf", "anyOf", "oneOf")
 SCHEMA_NAME = "ga4gh-io.schema.json"
 #: Error of an empty cell in a required column of a sample sheet.
 CELL_REQUIRED = "A value is required."
+#: Added to the failure of a WES that got a run request and didn't answer.
+OUTCOME_UNKNOWN = "The outcome is unknown: the run may have started."
 #: Error of a cell whose column has a reference that the host doesn't follow.
 DYNAMIC_REFERENCE = "The schema uses '$dynamicRef', which the host doesn't support."
 #: Error of a request for the schema when no workflow is picked.
@@ -667,13 +669,13 @@ def _row_errors(
                 located = [((*path, name), CELL_REQUIRED) for name in missing]
         errors.update(dict.fromkeys(located))
     failed = {path for path, _ in errors}
-    sheet_scopes = _in_place([hint])
+    sheet_scopes = _applicable([hint], rows, validator)
     for index, row in enumerate(rows):
-        row_scopes = _in_place(_children(sheet_scopes, index))
+        row_scopes = _applicable(_children(sheet_scopes, index), row, validator)
         for name, cell in row.items() if isinstance(row, dict) else ():
             if not isinstance(cell, str) or (index, name) in failed:
                 continue
-            cell_scopes = _in_place(_children(row_scopes, name))
+            cell_scopes = _applicable(_children(row_scopes, name), cell, validator)
             if any(
                 "$dynamicRef" in s for s, _ in sheet_scopes + row_scopes + cell_scopes
             ):
@@ -681,11 +683,9 @@ def _row_errors(
                 # translation of the other values
                 errors[((index, name), DYNAMIC_REFERENCE)] = None
                 continue
-            for subschema, resolver in cell_scopes:
+            for subschema, _ in cell_scopes:
                 annotation = subschema.get("x-ga4gh-file")
-                if not isinstance(annotation, dict) or any(
-                    validator.descend(cell, subschema, resolver=resolver)
-                ):
+                if not isinstance(annotation, dict):
                     continue
                 # With `schemes`, paths are rejected
                 annotation = {"schemes": allowed, **annotation}
@@ -723,7 +723,9 @@ def submit_run(
 
     Raises:
         OSError: If the WES can't be reached, rejects the request (also
-            ``urllib.error.HTTPError``) or doesn't answer valid HTTP.
+            ``urllib.error.HTTPError``) or doesn't answer valid HTTP. If it
+            got the request and the answer is missing (e.g., after a
+            timeout), the message says that the run may have started.
         ValueError: If the answer isn't JSON or has no ``run_id``, or a
             token would be sent over ``http`` to a host that isn't a
             loopback one.
@@ -754,7 +756,13 @@ def submit_run(
         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
         method="POST",
     )
-    answer = _fetch_json(_authorize(post, token))
+    try:
+        answer = _fetch_json(_authorize(post, token))
+    except urllib.error.URLError:
+        # The WES refused the run (HTTPError), or didn't get all of the request
+        raise
+    except OSError as exc:
+        raise OSError(f"{exc}. {OUTCOME_UNKNOWN}") from exc
     run_id = answer.get("run_id") if isinstance(answer, dict) else None
     if not isinstance(run_id, str):
         raise ValueError("The answer has no run_id.")
@@ -980,6 +988,56 @@ def _descend(resolver: Any, subschema: Any) -> Scope:
         resource = DRAFT202012.create_resource(subschema)
         return subschema, resolver.in_subresource(resource)
     return subschema, resolver
+
+
+def _applicable(
+    scopes: Iterable[Scope], value: Any, validator: ValuesValidator
+) -> list[Scope]:
+    """Collect the schemas that apply to a value, as the translation does.
+
+    Unlike :func:`_in_place`, only the branches of ``anyOf`` and ``oneOf``
+    that the value is valid against, ``then`` or ``else`` by the result of
+    ``if``, and the ``dependentSchemas`` of members that the value has; never
+    ``not``. ``ga4gh_io_schema.wes`` applies file references of the other
+    values by the same rules.
+
+    Args:
+        scopes: The schemas of the location.
+        value: The value.
+        validator: Validator for the subschemas.
+
+    Returns:
+        The schemas, outermost first.
+    """
+
+    def valid(subschema: Any, resolver: Any) -> bool:
+        return not any(validator.descend(value, subschema, resolver=resolver))
+
+    found: list[Scope] = []
+    seen: set[int] = set()
+    queue = deque(scopes)
+    while queue:
+        subschema, resolver = queue.popleft()
+        if not isinstance(subschema, dict) or id(subschema) in seen:
+            continue
+        seen.add(id(subschema))
+        found.append((subschema, resolver))
+        if isinstance(subschema.get("$ref"), str):
+            resolved = resolver.lookup(subschema["$ref"])
+            queue.append((resolved.contents, resolved.resolver))
+        branches = list(subschema.get("allOf") or ())
+        for keyword in ("anyOf", "oneOf"):
+            options = subschema.get(keyword) or ()
+            branches += [item for item in options if valid(item, resolver)]
+        if "if" in subschema:
+            holds = valid(subschema["if"], resolver)
+            branches += [subschema["if"]] if holds else []
+            branches.append(subschema.get("then" if holds else "else"))
+        if isinstance(value, dict):
+            dependent = subschema.get("dependentSchemas") or {}
+            branches += [item for name, item in dependent.items() if name in value]
+        queue.extend(_descend(resolver, item) for item in branches)
+    return found
 
 
 def _in_place(scopes: Iterable[Scope]) -> list[Scope]:

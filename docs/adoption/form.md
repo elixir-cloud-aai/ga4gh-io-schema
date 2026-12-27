@@ -181,19 +181,24 @@ descriptions under them.
   no `compression`, no `schemes` (which rule out a relative path), and rows
   that are objects with `properties` written in place. The form also needs
   columns that hold one value, not lists, objects or values of any type, and
-  an input that takes the name of the file (no `enum` or `const`, and no
-  `pattern` or length limit that rejects it).
+  an input that takes the names of the files (no `pattern` or length limit
+  that rejects one, and no `enum`, `const`, `allOf`, `anyOf`, `oneOf`, `not`
+  or `if`, which the form doesn't evaluate).
   All other file references get the URL field only.
 - **Checks:** the host checks the rows against the hint before it builds
   the request, and each error shows in its cell: the
   `x-ga4gh-error-message` of the column, or the validator's message. An
-  empty cell counts as missing, because the file can't tell the two apart:
+  empty cell counts as missing (also of a `boolean` column, whose cells have
+  an empty choice), because the file can't tell the two apart:
   it is an error in a required column ("A value is required."), and isn't
   checked in an optional one. A column's message doesn't cover a missing
   cell, but one of the row schema does (see [Error
   messages](../specification/keywords.md#error-messages)); it is shown for
   the row. File references in cells must be absolute URIs with a scheme of
-  the column's `schemes` and of the allow-list (`--allow-scheme`). Whole
+  the column's `schemes` and of the allow-list (`--allow-scheme`); in a
+  schema with conditions, only the file references that apply to the cell
+  count, as for the other inputs. A row with a member that isn't a column
+  (only possible over the API) is an error, so that no value gets lost. Whole
   numbers beyond 2^53 are an error in an `integer` column, because the
   browser would round them. The checks are a convenience of the client: the
   profile doesn't require a server to validate the rows, but the execution
@@ -233,7 +238,10 @@ The host's API, for the page:
   the request, with the attachments, to the WES: `200` with `{"run_request": {...}, "run_id":
   "...", "state": "QUEUED"}` (`state` is `null` if it can't be read),
   `404` if no WES is configured, or `502` if the WES fails, each with an
-  error of the request as a whole (`pointer` `""`).
+  error of the request as a whole (`pointer` `""`). WES can't tell a
+  repeated request from a new one: if the WES got the request and the answer
+  is missing (a timeout or lost connection), the message says that the run
+  may have started.
 
 `tests/test_form_host.py` tests the host (values to the run request, the
 error messages, the HTTP API, and the submission to a local fake WES),
