@@ -1,0 +1,6 @@
+{
+  "title": "Little report with <em>markup</em>",
+  "date": "2026-12-28",
+  "notes": "Made up for the demo. Clients show <b>markup</b> as text, not as <b>markup</b>: this <script>alert('note')</script> is a word of the notes, not a script of the page.",
+  "colour": "#2ca02c"
+}

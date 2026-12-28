@@ -2,30 +2,116 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# A seeded workflow of the demo (see docs/adoption/testbed.md): writes a
-# small HTML report, in the colour, with the title and the date of the
-# config. Never run by the testbed.
+# A seeded workflow of the demo (see docs/adoption/testbed.md): counts the
+# words of the notes and writes the counts as a table, a plot of them in the
+# colour, an HTML report with the title, the date, the notes and the plot, and
+# a log. Python's standard library only. Never run by the testbed, which shows
+# the files in mock-outputs/ instead: those of a run with mock-values.json.
+
+TITLE = config["title"]
+DATE = config["date"]
+NOTES = config.get("notes", "")
+COLOUR = config.get("colour", "#1f77b4")
 
 
 rule all:
     input:
+        "results/summary.csv",
+        "results/plot.png",
         "results/report.html",
+        "results/log.txt",
+
+
+rule summary:
+    output:
+        "results/summary.csv",
+    run:
+        import csv
+        from collections import Counter
+
+        words = (word.strip(".,;:!?") for word in NOTES.split())
+        # The most frequent first, then in the order of the notes
+        counts = Counter(word for word in words if word).most_common()
+        with open(output[0], "w", encoding="utf-8", newline="") as table:
+            writer = csv.writer(table, lineterminator="\n")
+            writer.writerow(["word", "count"])
+            writer.writerows(counts)
+
+
+rule plot:
+    input:
+        "results/summary.csv",
+    output:
+        "results/plot.png",
+    run:
+        import csv
+        import struct
+        import zlib
+
+        with open(input[0], encoding="utf-8", newline="") as table:
+            counts = [int(row["count"]) for row in csv.DictReader(table)][:8]
+        # One bar per word, for the eight most frequent words: 16 pixels
+        # high, with 8 pixels around it, on white
+        width, bar, gap = 320, 16, 8
+        colour, white = bytes.fromhex(COLOUR[1:]), b"\xff\xff\xff"
+        blank = white * width
+        lines = [blank] * gap
+        for count in counts:
+            length = (width - 2 * gap) * count // max(counts)
+            line = white * gap + colour * length + white * (width - gap - length)
+            lines += [line] * bar + [blank] * gap
+
+
+        def chunk(kind, data):
+            checksum = struct.pack(">I", zlib.crc32(kind + data))
+            return struct.pack(">I", len(data)) + kind + data + checksum
+
+
+        # 8 bits per channel, RGB, no interlacing; no filter (0) per line
+        header = struct.pack(">IIBBBBB", width, len(lines), 8, 2, 0, 0, 0)
+        pixels = b"".join(b"\x00" + line for line in lines)
+        with open(output[0], "wb") as image:
+            image.write(
+                b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", header)
+                + chunk(b"IDAT", zlib.compress(pixels, 9))
+                + chunk(b"IEND", b"")
+            )
 
 
 rule report:
+    input:
+        "results/plot.png",
     output:
-        "results/report.html",
-    params:
-        title=config["title"],
-        notes=config.get("notes", ""),
-        colour=config.get("colour", "#1f77b4"),
-        date=config["date"],
+        html="results/report.html",
+        log="results/log.txt",
     run:
+        from base64 import b64encode
         from html import escape
 
-        with open(output[0], "w", encoding="utf-8") as report:
-            report.write(
-                f"<html><body style='border-top: 8px solid {escape(params.colour)}'>"
-                f"<h1>{escape(params.title)}</h1><p>{escape(params.date)}</p>"
-                f"<pre>{escape(params.notes)}</pre></body></html>"
-            )
+        with open(input[0], "rb") as image:
+            plot = b64encode(image.read()).decode("ascii")
+        # The values are escaped. The script is the report's own: viewers
+        # show HTML outputs in a sandbox, where it doesn't run. One string
+        # per line: Snakemake drops lines of f-strings that span several
+        lines = [
+            "<!DOCTYPE html>",
+            '<html lang="en">',
+            f'<head><meta charset="utf-8"><title>{escape(TITLE)}</title></head>',
+            f'<body style="border-top: 8px solid {escape(COLOUR)}">',
+            f"<h1>{escape(TITLE)}</h1>",
+            f"<p>{escape(DATE)}</p>",
+            f"<pre>{escape(NOTES)}</pre>",
+            f'<img src="data:image/png;base64,{plot}" alt="Bars: the word counts">',
+            '<p id="script">No script ran in this report.</p>',
+            "<script>",
+            'document.getElementById("script").textContent = "A script ran.";',
+            "</script>",
+            "</body>",
+            "</html>",
+        ]
+        with open(output.html, "w", encoding="utf-8") as report:
+            report.write("\n".join(lines) + "\n")
+        with open(output.log, "w", encoding="utf-8") as log:
+            log.write(f"Title: {TITLE}\nDate: {DATE}\nColour: {COLOUR}\n")
+            log.write(f"Notes: {NOTES}\nWrote {output.html}\n")

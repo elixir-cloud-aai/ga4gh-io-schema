@@ -1,0 +1,6 @@
+{
+  "report": "https://mock-run.example.org/outputs/results/report.html",
+  "summary": "https://mock-run.example.org/outputs/results/summary.csv",
+  "plot": "https://mock-run.example.org/outputs/results/plot.png",
+  "log": "https://mock-run.example.org/outputs/results/log.txt"
+}
