@@ -35,7 +35,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections import deque
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -506,11 +506,12 @@ def attach_sheets(
         count += 1
         extension, declared = MEDIA_TYPES[media_type]
         name = f"samplesheet{'' if count == 1 else f'-{count}'}.{extension}"
-        rows = [_without_empty(row) for row in value]
+        columns = _columns(hint)
+        rows = [_without_empty(row, columns) for row in value]
         failures = _row_errors(hint, registry, rows, allowed)
         if not failures:
             try:
-                text = write_sheet(_columns(hint), rows, media_type)
+                text = write_sheet(columns, rows, media_type)
                 attachments.append(Attachment(name, declared, text))
             except SheetError as exc:
                 failures = [(list(at), message) for at, message in exc.errors]
@@ -520,21 +521,27 @@ def attach_sheets(
     return replace(inputs, values, []), attachments, errors
 
 
-def _without_empty(row: Any) -> Any:
+def _without_empty(row: Any, columns: Collection[str]) -> Any:
     """Leave out the empty cells of a row.
 
-    An empty string and a missing member are the same empty cell in the
-    file ("Cells" of "Writing tabular files"), so both count as missing.
+    An empty string, ``null`` and a missing member are the same empty cell
+    in the file ("Cells" of "Writing tabular files"), so all count as missing.
+    A ``null`` that isn't in a column stays, for the error of the row.
 
     Args:
         row: The row, or another value, which validation rejects.
+        columns: The names of the columns.
 
     Returns:
-        The row without the members that are empty strings.
+        The row without its empty cells.
     """
     if not isinstance(row, dict):
         return row
-    return {name: cell for name, cell in row.items() if cell != ""}
+    return {
+        name: cell
+        for name, cell in row.items()
+        if cell != "" and not (cell is None and name in columns)
+    }
 
 
 def _references(scope: Scope) -> list[Scope]:

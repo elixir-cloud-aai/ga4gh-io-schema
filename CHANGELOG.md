@@ -72,7 +72,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - "Writing tabular files" says how clients check an empty cell: as a missing
   member, against `required` only. A clarification: no requirement and no
-  file that clients write changes. (#197)
+  file that clients write changes. The demo form now also reports a `null` in
+  a required column as missing, instead of writing an empty cell. (#197)
 
 ### Fixed
 
