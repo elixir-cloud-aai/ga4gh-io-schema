@@ -4,14 +4,14 @@
   "description": "Counts the words of the notes: a table, a plot, a small HTML report and a log, with a title, a date and a colour.",
   "x-ga4gh-workflow": {
     "trs_tool_id": "io-schema-report",
-    "trs_version_id": "1.0.0",
+    "trs_version_id": "1.1.0",
     "descriptor_type": "SMK",
     "descriptor_type_version": "8",
     "primary_descriptor_path": "Snakefile",
     "checksum": [
       {
         "type": "sha-256",
-        "checksum": "45d47778a47686b7f3334a22101c2425669c2c89b698d1acc5769787de1c68f7"
+        "checksum": "2a8272e8dee7ca9d3df314dd39e56b98949c7a265450c9201d914fe01a7db9b2"
       }
     ]
   },

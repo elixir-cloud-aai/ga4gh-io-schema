@@ -110,7 +110,7 @@ stub doesn't serve):
 | I/O Schema demo 1.1.0 (WDL) | `examples/demo/` | WDL 1.1 | A file reference with an example, a slider with bounds and an error message, radio buttons. |
 | Count words 1.0.0 (CWL) | `examples/workflows/word-count-cwl/` | CWL v1.2 | A required file reference (`https` only), a dropdown with a default. The run request has the file as a CWL `File` object. |
 | Greetings 1.0.0 (NFL) | `examples/workflows/greetings-nextflow/` | Nextflow DSL2 | A list of names, one per line, each checked by a pattern, with an error message; radio buttons; a slider; a checkbox; a hidden input under "Advanced". |
-| Little report 1.0.0 (SMK) | `examples/workflows/report-snakemake/` | Snakemake | A text with a length limit and an error message, a date picker, a text area, a colour picker. The workflow counts the words of the notes; its schema declares four outputs, which have [mock files](#mock-outputs). |
+| Little report 1.1.0 (SMK) | `examples/workflows/report-snakemake/` | Snakemake | A text with a length limit and an error message, a date picker, a text area, a colour picker. The workflow counts the words of the notes; its schema declares four outputs, which have [mock files](#mock-outputs). |
 | Sample sheet 1.0.0 (NFL) | `examples/workflows/samplesheet-nextflow/` | Nextflow DSL2 | An nf-core-style sample sheet (CSV) with the columns `sample`, `fastq_1`, `fastq_2` and `strandedness`, described by `x-ga4gh-tabular-schema` (see [Tabular data](../specification/keywords.md#tabular-data-and-cloud-sovereignty)). The form takes the URL of a sheet, or its rows in a table generated from the hint, which become a file attached to the run request (see [Sample sheets](form.md#sample-sheets)); the example values point at `samplesheet.csv` of the directory on the `dev` branch, whose FASTQ URLs are public test data of nf-core, pinned to a commit. The workflow reads only the sheet, never the FASTQ files. |
 
 The form, the host and the stub have no code for any of these workflows or
@@ -143,7 +143,7 @@ The host serves both from the checkout, on every request, with its own URLs
 in the object (see [the host's API](form.md#mock-outputs)). The page doesn't
 show them yet
 ([#162](https://github.com/elixir-cloud-aai/ga4gh-io-schema/issues/162)): open
-[the object](http://127.0.0.1:8000/api/outputs?tool=io-schema-report&version=1.0.0&type=SMK)
+[the object](http://127.0.0.1:8000/api/outputs?tool=io-schema-report&version=1.1.0&type=SMK)
 and the URLs in it. They don't depend on what you enter in the form.
 
 ## Play around
@@ -263,8 +263,8 @@ CI's job "End-to-end test" runs the same stack from a fresh checkout
 the walkthrough over the host's HTTP API and in a browser (Chromium,
 driven by Playwright): the list of workflows, the IO schema, the error
 message for a mapping quality of 61 and the run request above. It also
-gets the run request of each seeded workflow from its example values, and
-edits a schema of the checkout while the stack runs, as in [Play
+gets the run request of each seeded workflow from its example values and the
+mock outputs, and edits a schema and a mock file of the checkout while the stack runs, as in [Play
 around](#play-around). To run it locally, see [Test
 it](prototype.md#test-it).
 

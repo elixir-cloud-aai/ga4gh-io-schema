@@ -8,10 +8,9 @@
 # a log. Python's standard library only. Never run by the testbed, which shows
 # the files in mock-outputs/ instead: those of a run with mock-values.json.
 
-TITLE = config["title"]
-DATE = config["date"]
-NOTES = config.get("notes", "")
-COLOUR = config.get("colour", "#1f77b4")
+# The values are params of the rules, so that Snakemake runs a rule again when
+# one changes; functions, because Snakemake would take braces in text params
+# for wildcards.
 
 
 rule all:
@@ -25,11 +24,13 @@ rule all:
 rule summary:
     output:
         "results/summary.csv",
+    params:
+        notes=lambda wildcards: config.get("notes", ""),
     run:
         import csv
         from collections import Counter
 
-        words = (word.strip(".,;:!?") for word in NOTES.split())
+        words = (word.strip(".,;:!?") for word in params.notes.split())
         # The most frequent first, then in the order of the notes
         counts = Counter(word for word in words if word).most_common()
         with open(output[0], "w", encoding="utf-8", newline="") as table:
@@ -43,6 +44,8 @@ rule plot:
         "results/summary.csv",
     output:
         "results/plot.png",
+    params:
+        colour=lambda wildcards: config.get("colour", "#1f77b4"),
     run:
         import csv
         import struct
@@ -53,7 +56,7 @@ rule plot:
         # One bar per word, for the eight most frequent words: 16 pixels
         # high, with 8 pixels around it, on white
         width, bar, gap = 320, 16, 8
-        colour, white = bytes.fromhex(COLOUR[1:]), b"\xff\xff\xff"
+        colour, white = bytes.fromhex(params.colour[1:]), b"\xff\xff\xff"
         blank = white * width
         lines = [blank] * gap
         for count in counts:
@@ -85,6 +88,11 @@ rule report:
     output:
         html="results/report.html",
         log="results/log.txt",
+    params:
+        title=lambda wildcards: config["title"],
+        date=lambda wildcards: config["date"],
+        notes=lambda wildcards: config.get("notes", ""),
+        colour=lambda wildcards: config.get("colour", "#1f77b4"),
     run:
         from base64 import b64encode
         from html import escape
@@ -97,11 +105,11 @@ rule report:
         lines = [
             "<!DOCTYPE html>",
             '<html lang="en">',
-            f'<head><meta charset="utf-8"><title>{escape(TITLE)}</title></head>',
-            f'<body style="border-top: 8px solid {escape(COLOUR)}">',
-            f"<h1>{escape(TITLE)}</h1>",
-            f"<p>{escape(DATE)}</p>",
-            f"<pre>{escape(NOTES)}</pre>",
+            f'<head><meta charset="utf-8"><title>{escape(params.title)}</title></head>',
+            f'<body style="border-top: 8px solid {escape(params.colour)}">',
+            f"<h1>{escape(params.title)}</h1>",
+            f"<p>{escape(params.date)}</p>",
+            f"<pre>{escape(params.notes)}</pre>",
             f'<img src="data:image/png;base64,{plot}" alt="Bars: the word counts">',
             '<p id="script">No script ran in this report.</p>',
             "<script>",
@@ -113,5 +121,6 @@ rule report:
         with open(output.html, "w", encoding="utf-8") as report:
             report.write("\n".join(lines) + "\n")
         with open(output.log, "w", encoding="utf-8") as log:
-            log.write(f"Title: {TITLE}\nDate: {DATE}\nColour: {COLOUR}\n")
-            log.write(f"Notes: {NOTES}\nWrote {output.html}\n")
+            log.write(f"Title: {params.title}\nDate: {params.date}\n")
+            log.write(f"Colour: {params.colour}\n")
+            log.write(f"Notes: {params.notes}\nWrote {output.html}\n")
