@@ -146,7 +146,9 @@ implementations check theirs.
 Values in the rows of a tabular file (e.g., the `fastq_1` column of a sample
 sheet, described by `x-ga4gh-tabular-schema`) are not part of the run
 request: the server sees only the reference to the sheet, and the engine reads
-the rows after it has staged the sheet. In tabular files:
+the rows after it has staged the sheet. An empty cell is not a file reference
+but a missing value (see [Writing tabular
+files](keywords.md#writing-tabular-files)). In tabular files:
 
 - values MUST be absolute URIs; relative paths are not defined by version 0.3.0
   of the profile, and absolute paths are accepted only where the deployment
