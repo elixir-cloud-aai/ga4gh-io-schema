@@ -551,6 +551,7 @@ def test_host_serves_the_form(host: str) -> None:
         "/form.js",
         "/io-schema-form.js",
         "/tabs.js",
+        "/theme.js",
         "/form.css",
     ):
         status, _, body = _request(f"{host}{path}")
@@ -589,6 +590,10 @@ CONTRAST_PAIRS = [
     # The tabs: the open one in `fg` and the others in `muted-fg` (above),
     # both on `bg`; the bar under the open one in `primary`
     ("primary", "bg", 3),
+    # The buttons of the colour scheme, on `masthead-bg`: text and border in
+    # `masthead-fg` (above); the pressed one has the two colours swapped (the
+    # same ratio); a hovered one; focus rings have the colour of the text
+    ("masthead-fg", "masthead-hover", 4.5),
 ]
 
 
@@ -626,21 +631,17 @@ def _themes() -> dict[str, dict[str, str]]:
     """Read the colour tokens of the stylesheet, per mode.
 
     Returns:
-        The tokens (``--name: #rrggbb``) of the light mode, and those of
-        the dark mode over them.
+        The tokens (``--name: light-dark(#rrggbb, #rrggbb)``, or
+        ``--name: #rrggbb`` for both modes) of the light and the dark mode.
     """
     css = FORM_CSS.read_text(encoding="utf-8")
-    marker = "@media (prefers-color-scheme: dark)"
-    assert marker in css, "form.css has no dark mode"
-    light, dark = css.split(marker, 1)
-    dark = dark.split("\n}\n", 1)[0]
-    pattern = re.compile(r"--([a-z-]+):\s*(#[0-9a-f]{6});")
-    tokens = dict(pattern.findall(light))
-    dark_tokens = dict(pattern.findall(dark))
-    # Each colour of the dark mode is read, not left at its light value
-    declared = re.findall(r"--([a-z-]+):", dark)
-    assert set(declared) - {"shadow"} == set(dark_tokens), "unreadable dark colour"
-    return {"light": tokens, "dark": {**tokens, **dark_tokens}}
+    colour = "#[0-9a-f]{6}"
+    pairs = re.findall(rf"--([a-z-]+):\s*light-dark\(({colour}), ({colour})\);", css)
+    both = dict(re.findall(rf"--([a-z-]+):\s*({colour});", css))
+    return {
+        "light": {**both, **{name: light for name, light, _ in pairs}},
+        "dark": {**both, **{name: dark for name, _, dark in pairs}},
+    }
 
 
 @pytest.mark.parametrize("mode", ["light", "dark"])
@@ -651,6 +652,59 @@ def test_page_colours_contrast(
     """Test that the colours of the page meet WCAG AA in both modes."""
     tokens = _themes()[mode]
     assert _contrast(tokens[text], tokens[background]) >= least
+
+
+def _rule(selector: str) -> str:
+    """Return the declarations of a rule of the stylesheet.
+
+    Args:
+        selector: The selector, as written at the start of a line.
+
+    Returns:
+        The text between the braces of the first rule with that selector.
+    """
+    css = FORM_CSS.read_text(encoding="utf-8")
+    match = re.search(rf"^{re.escape(selector)} {{\n(.*?)^}}", css, re.M | re.S)
+    assert match, f"form.css has no rule {selector}"
+    return match[1]
+
+
+def test_scheme_follows_the_system_unless_picked() -> None:
+    """Test that one property picks the colours: the system's, or the user's."""
+    assert "color-scheme: light dark;" in _rule(":root")
+    for scheme in ("light", "dark"):
+        rule = _rule(f':root[data-theme="{scheme}"]')
+        assert rule.strip() == f"color-scheme: {scheme};"
+    # The tokens are in one place: no second set for the dark mode
+    css = FORM_CSS.read_text(encoding="utf-8")
+    assert "@media (prefers-color-scheme" not in css
+
+
+def test_scheme_buttons_use_the_checked_colours() -> None:
+    """Test that the buttons take the colours of ``CONTRAST_PAIRS``."""
+    button = _rule(".scheme button")
+    assert "background: transparent;" in button
+    assert "border: 1px solid var(--masthead-fg);" in button
+    assert "color: var(--masthead-fg);" in button
+    assert "background: var(--masthead-hover);" in _rule(".scheme button:hover")
+    pressed = _rule('.scheme button[aria-pressed="true"]')
+    assert "background: var(--masthead-fg);" in pressed
+    assert "color: var(--masthead-bg);" in pressed
+
+
+def test_scheme_applies_before_the_first_paint() -> None:
+    """Test that the page runs the scheme's script before anything is painted.
+
+    A plain script in the head blocks the parser; a module, or a script with
+    ``defer`` or ``async``, could run after the page shows in another scheme.
+    Inline scripts wouldn't run: the Content Security Policy blocks them.
+    """
+    html = Path(form_host.__file__).with_name("index.html").read_text("utf-8")
+    head = html[: html.index("</head>")]
+    script = '<script src="theme.js"></script>'
+    assert script in head
+    assert head.index(script) < head.index('rel="stylesheet"')
+    assert re.findall(r"<script(?![^>]*\bsrc=)", html) == []
 
 
 def test_page_loads_nothing_from_elsewhere() -> None:

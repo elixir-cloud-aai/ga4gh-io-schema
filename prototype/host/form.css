@@ -9,30 +9,34 @@ elsewhere, so that the demo works offline. Colours are the tokens of the
 ELIXIR On-Cloud landing page (OKLCH there, sRGB here); each pair of text
 and background meets WCAG AA (4.5:1 for text, 3:1 for control borders and
 focus rings), in light and dark mode: tests/test_form_host.py checks
-the pairs.
+the pairs. A token is `light-dark(<light>, <dark>)`: `color-scheme` picks
+the one of the two.
 */
 
 :root {
   color-scheme: light dark;
-  --bg: #f8fafc;
-  --fg: #111826;
-  --card: #ffffff;
-  --border: #d8dfe6;
-  --muted-fg: #5b6472;
-  --primary: #0073cf;
-  --primary-hover: #005eb3;
-  --primary-fg: #ffffff;
-  --control-border: #77818f;
-  --ring: #2f8adc;
-  --error: #bb0916;
-  --error-bg: #fff0ee;
-  --warning: #b17000;
-  --warning-bg: #fff4d7;
-  --code-bg: #f0f4f7;
-  --masthead-bg: #005eb3;
-  --masthead-fg: #ffffff;
-  --masthead-ring: #ffffff;
-  --shadow: 0 1px 2px rgb(17 24 38 / 6%), 0 4px 16px rgb(17 24 38 / 6%);
+  --bg: light-dark(#f8fafc, #0b0f18);
+  --fg: light-dark(#111826, #eff2f5);
+  --card: light-dark(#ffffff, #131a25);
+  --border: light-dark(#d8dfe6, #2c3340);
+  --muted-fg: light-dark(#5b6472, #9ca5b1);
+  --primary: light-dark(#0073cf, #52b5f4);
+  --primary-hover: light-dark(#005eb3, #78c7fd);
+  --primary-fg: light-dark(#ffffff, #0b0f18);
+  --control-border: light-dark(#77818f, #697280);
+  --ring: light-dark(#2f8adc, #52b5f4);
+  --error: light-dark(#bb0916, #ff807f);
+  --error-bg: light-dark(#fff0ee, #3b1c1b);
+  --warning: light-dark(#b17000, #edb345);
+  --warning-bg: light-dark(#fff4d7, #31240e);
+  --code-bg: light-dark(#f0f4f7, #0e131c);
+  --masthead-bg: light-dark(#005eb3, #131a25);
+  --masthead-fg: light-dark(#ffffff, #eff2f5);
+  --masthead-hover: light-dark(#004a90, #2c3340);
+  --masthead-ring: light-dark(#ffffff, #52b5f4);
+  --shadow:
+    0 1px 2px light-dark(rgb(17 24 38 / 6%), rgb(0 0 0 / 40%)),
+    0 4px 16px light-dark(rgb(17 24 38 / 6%), transparent);
   --radius: 0.625rem;
   --font-sans:
     system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans",
@@ -47,28 +51,14 @@ the pairs.
   --elixir-red: #ee5943;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0b0f18;
-    --fg: #eff2f5;
-    --card: #131a25;
-    --border: #2c3340;
-    --muted-fg: #9ca5b1;
-    --primary: #52b5f4;
-    --primary-hover: #78c7fd;
-    --primary-fg: #0b0f18;
-    --control-border: #697280;
-    --ring: #52b5f4;
-    --error: #ff807f;
-    --error-bg: #3b1c1b;
-    --warning: #edb345;
-    --warning-bg: #31240e;
-    --code-bg: #0e131c;
-    --masthead-bg: #131a25;
-    --masthead-fg: #eff2f5;
-    --masthead-ring: #52b5f4;
-    --shadow: 0 1px 2px rgb(0 0 0 / 40%);
-  }
+/* The scheme picked in the header (theme.js) over the system's; native
+   controls follow it too */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 /* Elements that the scripts hide stay hidden, whatever their display */
@@ -170,10 +160,12 @@ h3 {
 .picker {
   align-items: center;
   display: flex;
-  flex: 0 1 32rem;
+  /* Shrinks before the header wraps, e.g., on a zoomed laptop */
+  flex: 1 1 26rem;
   flex-wrap: wrap;
   gap: 0.375rem 0.75rem;
   margin: 0;
+  max-width: 32rem;
 }
 
 .picker label {
@@ -184,6 +176,51 @@ h3 {
 .picker select {
   flex: 1 1 16rem;
   min-width: 0;
+}
+
+/* The colour scheme: System, Light and Dark side by side, the picked one
+   filled (prototype/host/theme.js) */
+
+.scheme {
+  display: flex;
+  flex: 0 0 auto;
+}
+
+.scheme button {
+  background: transparent;
+  border: 1px solid var(--masthead-fg);
+  border-radius: 0;
+  color: var(--masthead-fg);
+  font-size: 0.9375rem;
+  padding: 0.5rem 0.75rem;
+}
+
+.scheme button:first-child {
+  border-radius: calc(var(--radius) - 2px) 0 0 calc(var(--radius) - 2px);
+}
+
+.scheme button:last-child {
+  border-radius: 0 calc(var(--radius) - 2px) calc(var(--radius) - 2px) 0;
+}
+
+.scheme button + button {
+  border-left: 0;
+}
+
+.scheme button:hover {
+  background: var(--masthead-hover);
+}
+
+.scheme button[aria-pressed="true"] {
+  background: var(--masthead-fg);
+  color: var(--masthead-bg);
+}
+
+/* Inside the button, in the colour of its text: a ring around it would be
+   lost on a filled neighbour */
+.scheme button:focus-visible {
+  outline-color: currentcolor;
+  outline-offset: -5px;
 }
 
 /* Tabs: Inputs and Outputs, under the header (prototype/host/tabs.js); the
@@ -650,8 +687,8 @@ pre {
   }
 }
 
-/* High contrast modes drop the drawn arrow, the colours of errors and
-   the bar of the open tab;
+/* High contrast modes drop the drawn arrow, the colours of errors, the
+   bar of the open tab and the filling of the picked scheme;
    the selectors of errors are those of "A field with an error" above */
 @media (forced-colors: active) {
   select:not([multiple]) {
@@ -678,5 +715,11 @@ pre {
 
   .tabs .tab[aria-selected="true"] {
     border-bottom-color: Highlight;
+  }
+
+  .scheme button[aria-pressed="true"] {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
   }
 }
