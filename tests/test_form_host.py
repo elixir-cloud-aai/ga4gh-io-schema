@@ -1921,7 +1921,7 @@ def test_deeply_nested_answers_of_the_wes_are_errors(wes: FakeWes) -> None:
         status, _, response = _request(f"{host}/api/runs", body, "POST")
     assert status == 502
     message = json.loads(response)["errors"][0]["message"]
-    assert message.endswith("The answer is nested too deeply.")
+    assert message.endswith("The JSON is nested too deeply.")
 
 
 def test_deeply_nested_schemas_from_urls_are_errors(
@@ -1932,6 +1932,14 @@ def test_deeply_nested_schemas_from_urls_are_errors(
         monkeypatch.setattr(form_host, "_open", lambda *a, answer=answer: answer)
         with pytest.raises(ValueError, match="nested too deeply"):
             form_host.load_schema("http://trs.invalid/schema.json")
+
+
+def test_deeply_nested_schema_files_are_errors(tmp_path: Path) -> None:
+    """Test that a schema file nested too deeply is a ValueError."""
+    path = tmp_path / "ga4gh-io.schema.json"
+    path.write_bytes(DEEP)
+    with pytest.raises(ValueError, match="nested too deeply"):
+        form_host.load_schema(str(path))
 
 
 def test_config_reports_a_token_only_if_it_is_used(wes: FakeWes) -> None:
