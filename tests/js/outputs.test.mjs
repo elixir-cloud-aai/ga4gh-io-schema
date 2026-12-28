@@ -1,0 +1,407 @@
+// SPDX-FileCopyrightText: 2026 ELIXIR On-Cloud <cloud-service@elixir-europe.org>
+// SPDX-License-Identifier: Apache-2.0
+
+// Tests the Outputs tab of the demo page without a browser: the logic
+// (prototype/host/outputs.js: which viewer an output gets, which URLs are
+// used, tables, limits) and the rendering (prototype/host/outputs-view.js),
+// against stand-ins for the parts of the DOM and of `fetch` that it uses.
+// The stand-ins have no way to parse HTML: text is all that can be set.
+// tests/test_prototype_e2e.py tests the tab in a browser.
+
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, test } from "node:test";
+
+import { showOutputs } from "../../prototype/host/outputs-view.js";
+import {
+  LIMITS,
+  entriesOf,
+  fileOf,
+  outputsOf,
+  parseTable,
+  problemOf,
+  viewerOf,
+  visibleName,
+} from "../../prototype/host/outputs.js";
+
+const PAGE = "http://127.0.0.1:8000/?tool=t&version=1&type=SMK#outputs";
+const FILE = "http://127.0.0.1:8000/api/outputs/file";
+const POLICY = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'";
+
+/** The URL of a mock file on the host. */
+const urlOf = (path) => `${FILE}?${new URLSearchParams({ tool: "t", path })}`;
+
+/** The schema of a file reference with a viewer. */
+const file = (widget, more = {}) => ({
+  type: "string",
+  "x-ga4gh-file": { kind: "file" },
+  ...(widget && { "x-ga4gh-ui-widget": widget }),
+  ...more,
+});
+
+/** An IO schema with outputs. */
+const io = (properties, more = {}) => ({ properties: { outputs: { properties } }, ...more });
+
+describe("viewer", () => {
+  test("follows the hint of a file reference", () => {
+    assert.equal(viewerOf(file("table-viewer")), "table");
+    assert.equal(viewerOf(file("html-viewer")), "html");
+    assert.equal(viewerOf(file("custom:image-viewer")), "image");
+  });
+
+  test("is a download without a hint, or with one that isn't known", () => {
+    for (const widget of [undefined, "pdf-viewer", "custom:other", "slider", "constructor", 1]) {
+      assert.equal(viewerOf(file(widget)), "download");
+    }
+  });
+
+  test("is only for files", () => {
+    assert.equal(viewerOf({ type: "string", "x-ga4gh-ui-widget": "html-viewer" }), "none");
+    const directory = { "x-ga4gh-file": { kind: "directory" }, "x-ga4gh-ui-widget": "html-viewer" };
+    assert.equal(viewerOf(directory), "none");
+    assert.equal(viewerOf(true), "none");
+    assert.equal(viewerOf(undefined), "none");
+  });
+});
+
+describe("URLs", () => {
+  test("of files on the host are shown and downloaded through it", () => {
+    const found = fileOf(urlOf("results/a b.csv"), PAGE);
+    assert.equal(found.name, "a b.csv");
+    assert.equal(found.url, urlOf("results/a b.csv"));
+    assert.equal(found.download, `${urlOf("results/a b.csv")}&download=1`);
+  });
+
+  test("with another scheme or place are refused", () => {
+    for (const url of [
+      "javascript:alert(1)//127.0.0.1:8000/api/outputs/file?path=x",
+      "data:text/html,<script>alert(1)</script>",
+      "blob:http://127.0.0.1:8000/x",
+      "file:///etc/passwd",
+      "s3://bucket/x",
+      "ftp://127.0.0.1:8000/api/outputs/file?path=x",
+      "https://evil.example/api/outputs/file?path=x",
+      "http://127.0.0.1:8001/api/outputs/file?path=x",
+      "http://127.0.0.1:8000@evil.example/api/outputs/file?path=x",
+      "http://user:pw@127.0.0.1:8000/api/outputs/file?path=x",
+      "http://127.0.0.1:8000/api/outputs/file/../../schema?path=x",
+      "http://127.0.0.1:8000/api/schema?path=x",
+      FILE,
+      "//evil.example/x",
+      "/api/outputs/file?path=x",
+      "",
+      1,
+      null,
+    ]) {
+      assert.equal(fileOf(url, PAGE), null, String(url));
+    }
+  });
+
+  test("have names that don't pose as others", () => {
+    assert.equal(fileOf(urlOf("x/gpj.\u202Efdp.exe"), PAGE).name, "gpj.\uFFFDfdp.exe");
+    assert.equal(visibleName("a\u2066b\u200Fc\nd"), "a\uFFFDb\uFFFDc\uFFFDd");
+    assert.equal(visibleName("Größe 試料.csv"), "Größe 試料.csv");
+  });
+});
+
+describe("outputs", () => {
+  test("come in the order of the schema, those that it lacks last", () => {
+    const schema = io({ b: file("html-viewer", { title: "B", description: "It" }), a: {}, c: {} });
+    const found = outputsOf(schema, { x: 1, a: "text", b: urlOf("b") });
+    assert.deepEqual(
+      found.map(({ title, description }) => [title, description]),
+      [["B", "It"], ["a", ""], ["x", ""]],
+    );
+  });
+
+  test("have a title and a description only if these are text", () => {
+    const [output] = outputsOf(io({ a: { title: {}, description: [1] } }), { a: 1 });
+    assert.deepEqual([output.title, output.description], ["a", ""]);
+  });
+
+  test("have one entry per file of a list, with the viewer of items", () => {
+    const schema = { type: "array", items: file("table-viewer") };
+    assert.deepEqual(entriesOf({}, schema, ["u1", "u2"]), [
+      { label: "1", value: "u1", viewer: "table" },
+      { label: "2", value: "u2", viewer: "table" },
+    ]);
+  });
+
+  test("have one entry per sample, with the viewer of additionalProperties", () => {
+    const schema = {
+      type: "object",
+      properties: { all: file("html-viewer") },
+      additionalProperties: { type: "array", items: file("custom:image-viewer") },
+    };
+    assert.deepEqual(entriesOf({}, schema, { all: "u", constructor: ["v"] }), [
+      { label: "all", value: "u", viewer: "html" },
+      { label: "constructor / 1", value: "v", viewer: "image" },
+    ]);
+  });
+
+  test("follow local references", () => {
+    const root = { $defs: { plot: file("custom:image-viewer") } };
+    const schema = { type: "array", items: { $ref: "#/$defs/plot" } };
+    assert.equal(entriesOf(root, schema, ["u"])[0].viewer, "image");
+  });
+
+  test("keep values that aren't files, and those that don't fit the schema", () => {
+    assert.deepEqual(entriesOf({}, { type: "integer" }, 7), [{ label: "", value: 7, viewer: "none" }]);
+    assert.deepEqual(entriesOf({}, file(), [null]), [{ label: "1", value: null, viewer: "none" }]);
+  });
+});
+
+describe("tables", () => {
+  const parse = (text, separator = ",") => parseTable(text, separator, 3, 4);
+
+  test("have a header and rows, quoted cells and any line ends", () => {
+    assert.deepEqual(parse('a,"b"\r\n"1,\n""x""",2\n3,\n'), {
+      header: ["a", "b"],
+      rows: [['1,\n"x"', "2"], ["3", ""]],
+      moreRows: false,
+      moreColumns: false,
+    });
+  });
+
+  test("separated by tabs have no quotes", () => {
+    const { header, rows } = parse('a\tb\n"1\t2,3"', "\t");
+    assert.deepEqual([header, rows], [["a", "b"], [['"1', '2,3"']]]);
+  });
+
+  test("keep markup as it is", () => {
+    const cell = "<img src=x onerror=alert(1)>";
+    assert.deepEqual(parse(`${cell}\n${cell}`).rows, [[cell]]);
+  });
+
+  test("stop at the limits", () => {
+    const { rows, header, moreRows, moreColumns } = parse("a,b,c,d,e\n1\n2\n3\n4\n5\n");
+    assert.deepEqual(header, ["a", "b", "c", "d"]);
+    assert.deepEqual(rows, [["1", "", "", ""], ["2", "", "", ""], ["3", "", "", ""]]);
+    assert.ok(moreRows && moreColumns);
+    assert.equal(parse("a\n1\n2\n3\n").moreRows, false);
+  });
+
+  test("can be empty", () => {
+    assert.deepEqual(parse("").header, []);
+    assert.deepEqual(parse("a,b\n").rows, []);
+  });
+});
+
+/** Response headers, by default those of a small report. */
+const headers = (more = {}) =>
+  new Headers({
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Length": "10",
+    "Content-Security-Policy": POLICY,
+    ...more,
+  });
+
+describe("answers of the host", () => {
+  test("need the content type of the viewer", () => {
+    for (const [viewer, type] of [
+      ["html", "text/html; charset=utf-8"],
+      ["table", "text/csv; charset=utf-8"],
+      ["table", "text/tab-separated-values"],
+      ["image", "image/png"],
+      ["image", "Image/JPEG"],
+    ]) {
+      assert.equal(problemOf(viewer, headers({ "Content-Type": type })), null, type);
+    }
+    for (const [viewer, type] of [
+      ["image", "image/svg+xml"],
+      ["image", "text/html"],
+      ["image", "application/octet-stream"],
+      ["image", ""],
+      ["table", "text/html"],
+      ["html", "image/svg+xml"],
+    ]) {
+      assert.match(problemOf(viewer, headers({ "Content-Type": type })), /can't be shown/, type);
+    }
+  });
+
+  test("need a size within the limit", () => {
+    const at = (size) => problemOf("html", headers({ "Content-Length": String(size) }));
+    assert.equal(at(LIMITS.bytes.html), null);
+    assert.match(at(LIMITS.bytes.html + 1), /larger than/);
+    assert.match(at(""), /size/);
+    const unsized = headers();
+    unsized.delete("Content-Length");
+    assert.match(problemOf("html", unsized), /size/);
+  });
+
+  test("need the sandbox policy for a report", () => {
+    for (const policy of ["default-src 'self'", "sandbox", "default-src 'none'"]) {
+      assert.match(problemOf("html", headers({ "Content-Security-Policy": policy })), /sandbox/);
+    }
+  });
+});
+
+/** A stand-in for an element: attributes, text and children, no HTML. */
+class Node {
+  constructor(tag) {
+    this.tag = tag;
+    this.attributes = {};
+    this.children = [];
+    this.listeners = {};
+    this.textContent = "";
+  }
+  setAttribute(name, value) {
+    this.attributes[name] = String(value);
+  }
+  removeAttribute(name) {
+    delete this.attributes[name];
+  }
+  addEventListener(type, listener) {
+    this.listeners[type] = listener;
+  }
+  append(...nodes) {
+    this.children.push(...nodes);
+  }
+  replaceChildren(...nodes) {
+    this.children = nodes;
+  }
+  /** All elements below this one with a tag. */
+  all(tag) {
+    return this.children.flatMap((c) => [...(c.tag === tag ? [c] : []), ...c.all(tag)]);
+  }
+  /** All texts, this element's first. */
+  get text() {
+    return [this.textContent, ...this.children.map((c) => c.text)].filter(Boolean).join("\n");
+  }
+}
+
+const ATTACK = "<script>alert(1)</script><img src=x onerror=alert(2)>";
+
+describe("rendering", () => {
+  const before = {};
+  const requests = [];
+  let answers;
+  beforeEach(() => {
+    requests.length = 0;
+    answers = {};
+    before.document = globalThis.document;
+    before.fetch = globalThis.fetch;
+    before.location = globalThis.location;
+    globalThis.document = { createElement: (tag) => new Node(tag) };
+    globalThis.location = new URL(PAGE);
+    globalThis.fetch = async (url, options = {}) => {
+      requests.push([url, options.method ?? "GET"]);
+      const path = url.startsWith("api/outputs?") ? "object" : new URL(url).searchParams.get("path");
+      if (!(path in answers)) return new Response("{}", { status: 404 });
+      const [body, type] = answers[path];
+      return new Response(options.method === "HEAD" ? null : body, {
+        headers: headers({ "Content-Type": type, "Content-Length": String(body.length) }),
+      });
+    };
+  });
+  afterEach(() => Object.assign(globalThis, before));
+
+  /** Render outputs, with the files that the host answers with. */
+  async function render(properties, outputs, files = {}) {
+    answers = { object: [JSON.stringify({ mock_outputs: outputs }), "application/json"], ...files };
+    const container = new Node("div");
+    await showOutputs(container, io(properties), "?tool=t");
+    return container;
+  }
+
+  test("sets titles, descriptions, names and cells as text", async () => {
+    const page = await render(
+      { t: file("table-viewer", { title: ATTACK, description: ATTACK }) },
+      { t: urlOf(`x/${ATTACK.replaceAll("/", "")}`) },
+      { [`x/${ATTACK.replaceAll("/", "")}`]: [`${ATTACK}\n${ATTACK}\n`, "text/csv"] },
+    );
+    assert.equal(page.all("h2")[0].textContent, ATTACK);
+    assert.equal(page.all("p")[0].textContent, ATTACK);
+    assert.equal(page.all("th")[0].textContent, ATTACK);
+    assert.equal(page.all("td")[0].textContent, ATTACK);
+    assert.ok(page.all("a")[0].textContent.includes("<img src=x"));
+    assert.deepEqual([page.all("script"), page.all("img")], [[], []]);
+  });
+
+  test("shows a report only in a frame without permissions", async () => {
+    const page = await render(
+      { r: file("html-viewer", { title: "Report" }) },
+      { r: urlOf("r.html") },
+      { "r.html": ["<p>x", "text/html"] },
+    );
+    const [frame] = page.all("iframe");
+    assert.equal(frame.attributes.sandbox, "");
+    // Set before the URL, so that nothing loads without it
+    assert.ok(
+      Object.keys(frame.attributes).indexOf("sandbox") < Object.keys(frame.attributes).indexOf("src"),
+    );
+    assert.equal(frame.attributes.src, urlOf("r.html"));
+    assert.equal(frame.attributes.title, "Report");
+    // The page itself never reads the markup
+    assert.deepEqual(requests.at(-1), [urlOf("r.html"), "HEAD"]);
+  });
+
+  test("shows images by their content type, others as downloads", async () => {
+    const page = await render(
+      { p: { items: file("custom:image-viewer", {}) } },
+      { p: [urlOf("a.png"), urlOf("b.svg")] },
+      { "a.png": ["x", "image/png"], "b.svg": ["<svg/>", "image/svg+xml"] },
+    );
+    assert.deepEqual(page.all("img").map((i) => i.attributes.src), [urlOf("a.png")]);
+    assert.match(page.text, /can't be shown/);
+    assert.equal(page.all("a").length, 2);
+    // A broken image is a note
+    const [image] = page.all("img");
+    image.listeners.error();
+    assert.deepEqual(page.all("img"), []);
+    assert.match(page.text, /isn't a valid image/);
+  });
+
+  test("offers files without a viewer only through the host", async () => {
+    const page = await render({ l: file() }, { l: urlOf("l.txt") });
+    const [link] = page.all("a");
+    assert.equal(link.attributes.href, `${urlOf("l.txt")}&download=1`);
+    // Nothing is fetched but the object
+    assert.equal(requests.length, 1);
+  });
+
+  test("neither fetches nor links URLs off the allow-list", async () => {
+    const page = await render(
+      { a: file("html-viewer"), b: file(), c: file("custom:image-viewer") },
+      { a: "javascript:alert(1)", b: "https://evil.example/x", c: "data:image/png;base64,x" },
+    );
+    assert.equal(requests.length, 1);
+    for (const tag of ["a", "iframe", "img"]) assert.deepEqual(page.all(tag), []);
+    assert.match(page.text, /javascript:alert\(1\)/);
+  });
+
+  test("says what the limits leave out", async () => {
+    const lines = "x\n".repeat(LIMITS.rows + 2);
+    const page = await render(
+      { t: file("table-viewer"), many: { items: file() } },
+      { t: urlOf("t.csv"), many: Array(LIMITS.entries + 1).fill(urlOf("m")) },
+      { "t.csv": [lines, "text/csv"] },
+    );
+    assert.equal(page.all("td").length, LIMITS.rows);
+    assert.match(page.text, new RegExp(`first ${LIMITS.rows} rows`));
+    assert.equal(page.all("a").length, 1 + LIMITS.entries);
+    assert.match(page.text, new RegExp(`first ${LIMITS.entries} of ${LIMITS.entries + 1}`));
+  });
+
+  test("shows other values as text, and cuts long ones", async () => {
+    const page = await render({ n: { type: "integer" } }, { n: 7, s: "x".repeat(LIMITS.text + 1) });
+    assert.match(page.text, /^7$/m);
+    assert.match(page.text, /x…$/m);
+  });
+
+  test("says why there is nothing to show", async () => {
+    assert.match((await render({}, null)).text, /no mock outputs/);
+    assert.match((await render({}, {})).text, /lists no outputs/);
+    const lost = await render({ t: file("table-viewer") }, { t: urlOf("lost") });
+    assert.match(lost.text, /status 404/);
+    assert.equal(lost.all("a").length, 1);
+    const page = new Node("div");
+    answers.object = [JSON.stringify({ errors: [{ message: ATTACK }] }), "application/json"];
+    await showOutputs(page, io({}), "?tool=t");
+    assert.ok(page.text.includes(ATTACK));
+    globalThis.fetch = async () => {
+      throw new TypeError("offline");
+    };
+    await showOutputs(page, io({}), "?tool=t");
+    assert.match(page.text, /offline/);
+  });
+});

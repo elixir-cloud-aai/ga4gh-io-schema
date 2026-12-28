@@ -73,6 +73,8 @@ STATIC = {
     "/form.css": ("form.css", "text/css; charset=utf-8"),
     "/form.js": ("form.js", "text/javascript; charset=utf-8"),
     "/io-schema-form.js": ("io-schema-form.js", "text/javascript; charset=utf-8"),
+    "/outputs.js": ("outputs.js", "text/javascript; charset=utf-8"),
+    "/outputs-view.js": ("outputs-view.js", "text/javascript; charset=utf-8"),
     "/tabs.js": ("tabs.js", "text/javascript; charset=utf-8"),
     "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),
 }
