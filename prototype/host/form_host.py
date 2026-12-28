@@ -215,8 +215,8 @@ def load_schema(source: str) -> dict[str, Any]:
 
     Raises:
         OSError: If the schema can't be read (also ``urllib.error.URLError``).
-        ValueError: If the schema isn't JSON, or a ``FileWrapper`` has no
-            ``content``.
+        ValueError: If the schema isn't JSON or is nested too deeply, or a
+            ``FileWrapper`` has no ``content``.
         jsonschema.exceptions.ValidationError: If the schema doesn't comply
             with the profile.
     """
@@ -229,8 +229,11 @@ def load_schema(source: str) -> dict[str, Any]:
                 raise ValueError("The response is no IO schema and no FileWrapper.")
             document = _parse_json(content)
     else:
-        document = json.loads(Path(source).read_text(encoding="utf-8"))
-    validate_schema(document)
+        document = _parse_json(Path(source).read_text(encoding="utf-8"))
+    try:
+        validate_schema(document)
+    except RecursionError:
+        raise ValueError("The schema is nested too deeply.") from None
     return document
 
 
@@ -863,23 +866,23 @@ def _fetch_json(request: urllib.request.Request) -> Any:
 
 
 def _parse_json(text: str | bytes) -> Any:
-    """Parse a JSON answer of a TRS or WES.
+    """Parse a schema file, or a JSON answer of a TRS or WES.
 
     Args:
-        text: The answer.
+        text: The file or answer.
 
     Returns:
-        The parsed answer.
+        The parsed document.
 
     Raises:
-        ValueError: If the answer isn't JSON, or is nested too deeply to
+        ValueError: If the text isn't JSON, or is nested too deeply to
             parse (``json`` raises ``RecursionError`` then, which isn't a
             ``ValueError``).
     """
     try:
         return json.loads(text)
     except RecursionError:
-        raise ValueError("The answer is nested too deeply.") from None
+        raise ValueError("The JSON is nested too deeply.") from None
 
 
 def _open(request: urllib.request.Request) -> bytes:

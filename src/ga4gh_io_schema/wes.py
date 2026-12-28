@@ -33,6 +33,7 @@ from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 
 from ga4gh_io_schema.patterns import ValuesValidator, search
+from ga4gh_io_schema.references import DOCUMENT_URI
 from ga4gh_io_schema.validator import (
     _format_checker,
     build_registry,
@@ -72,8 +73,6 @@ _SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*):")
 _UNSAFE_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 # Applicators whose dynamic scope the translator doesn't model
 _UNSUPPORTED = ("$dynamicRef",)
-# Base URI of an IO schema without an `$id`, for its local references
-_DOCUMENT_URI = "urn:ga4gh-io-schema:document"
 # Members of JSON Path that need no quotes (as in jsonschema's `json_path`)
 _PLAIN_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # Classes of CWL objects for files and directories
@@ -862,7 +861,7 @@ class _Translator:
         self._in_place_cache: dict[tuple[int, int, int], tuple[Any, list[_Scope]]] = {}
         self.allowed = _allow_list(allowed_schemes)
         self.allow_absolute_paths = allow_absolute_paths
-        uri = schema["$id"] if isinstance(schema.get("$id"), str) else _DOCUMENT_URI
+        uri = schema["$id"] if isinstance(schema.get("$id"), str) else DOCUMENT_URI
         registry: Registry = build_registry([get_schemas_dir()]).with_resource(
             uri, DRAFT202012.create_resource(schema)
         )

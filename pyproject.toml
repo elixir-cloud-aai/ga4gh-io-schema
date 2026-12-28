@@ -90,7 +90,7 @@ e2e = [
 # `ga4gh-io-schema convert snakemake` reads YAML schemas with PyYAML, as
 # Snakemake does; JSON schemas need no extra.
 snakemake = [
-    "pyyaml>=6.0.1",
+    "pyyaml>=6.0.5",
 ]
 # The documentation (`mkdocs.yml`), built by Read the Docs
 # (`.readthedocs.yaml`) and CI's `docs` job; the plugins of MkDocs are

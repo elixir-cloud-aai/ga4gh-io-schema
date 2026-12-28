@@ -44,6 +44,9 @@ of the suite tests yet:
 - hyperjump also checks the `regex` format of `pattern` with the regular
   expressions of JavaScript (ECMA-262), e.g., it rejects `"pattern": "("`;
   the Python validator and Ajv don't.
+- The Python validator also rejects references to content that isn't a valid
+  schema (see [Targets of references](validator.md#targets-of-references));
+  Ajv and hyperjump, which only apply the meta-schema here, accept them.
 
 Validators that report all errors (e.g., Ajv with `allErrors: true`) report
 a problem in a nested schema more than once: both the Draft 2020-12

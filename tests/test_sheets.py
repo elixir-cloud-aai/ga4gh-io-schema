@@ -22,6 +22,7 @@ from typing import Any
 import form_host
 import pytest
 import sheets
+from jsonschema.exceptions import ValidationError
 from test_form_host import FakeWes, _request, serve, wes  # noqa: F401
 
 WORKFLOW = (
@@ -446,15 +447,15 @@ def test_malformed_annotations_describe_no_sheet(target: dict[str, Any]) -> None
     assert [error["pointer"] for error in errors] == ["/sheet"]
 
 
-def test_malformed_annotations_of_columns_are_ignored() -> None:
-    """Test an annotation of a column that the profile didn't check."""
+def test_malformed_annotations_of_columns_are_refused() -> None:
+    """Test an annotation in a place that holds no schemas, behind a reference."""
     schema = sheet_schema(
         {"a": {"$ref": "#/$defs/d/default"}},
         defs={"d": {"default": {"x-ga4gh-file": 5}}},
     )
-    _, attachments, errors = build(schema, {"sheet": [{"a": "u"}]})
-    assert errors == []
-    assert attachments[0].content == "a\r\nu\r\n"
+    with pytest.raises(ValidationError, match="isn't a valid schema") as caught:
+        build(schema, {"sheet": [{"a": "u"}]})
+    assert caught.value.json_path.endswith(".properties.a['$ref']")
 
 
 def test_dynamic_references_of_columns_are_refused() -> None:
