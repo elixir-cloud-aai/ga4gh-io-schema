@@ -10,7 +10,7 @@
 // page's policy and lose the styles and images of the report. A proof of
 // concept (see docs/adoption/form.md).
 
-import { LIMITS, fileOf, mediaTypeOf, outputsOf, parseTable, problemOf } from "./outputs.js";
+import { LIMITS, fileOf, limitedUrl, mediaTypeOf, outputsOf, parseTable, problemOf } from "./outputs.js";
 
 /**
  * Create an element with attributes and text.
@@ -46,16 +46,26 @@ const note = (text) => element("p", { class: "note" }, text);
  */
 export async function showOutputs(container, schema, pick) {
   try {
-    const body = await (await fetch(`api/outputs${pick}`)).json();
+    const signal = AbortSignal.timeout(LIMITS.wait);
+    const body = await (await fetch(`api/outputs${pick}`, { signal })).json();
     if (body.errors) {
       container.replaceChildren(...body.errors.map((error) => note(error.message)));
     } else if (!body.mock_outputs) {
       container.replaceChildren(note("This workflow has no mock outputs."));
     } else {
-      const outputs = outputsOf(schema, body.mock_outputs);
+      // The hints that came with the outputs: the schema may have been edited
+      // since the page got it
+      const current = { ...schema, properties: { ...schema.properties, outputs: body.outputs } };
+      const outputs = outputsOf(current, body.mock_outputs);
+      const workflow = schema["x-ga4gh-workflow"];
       const pending = [];
-      container.replaceChildren(...outputs.map((output) => renderOutput(output, pending)));
+      container.replaceChildren(
+        ...outputs.slice(0, LIMITS.outputs).map((output) => renderOutput(output, workflow, pending)),
+      );
       if (outputs.length === 0) container.append(note("The run lists no outputs."));
+      if (outputs.length > LIMITS.outputs) {
+        container.append(note(`Only the first ${LIMITS.outputs} outputs are shown.`));
+      }
       await Promise.all(pending);
     }
   } catch (error) {
@@ -67,21 +77,22 @@ export async function showOutputs(container, schema, pick) {
  * Render an output: its title, its description and its values.
  *
  * @param {object} output The output (see `outputsOf`).
+ * @param {object} [workflow] The `x-ga4gh-workflow` of the IO schema.
  * @param {Array<Promise<void>>} pending Gets the viewers that still load.
  * @returns {HTMLElement} The output.
  */
-function renderOutput({ title, description, entries }, pending) {
+function renderOutput({ title, description, entries }, workflow, pending) {
   const section = element("section", { class: "card output" });
   section.append(element("h2", {}, title));
   if (description) section.append(element("p", { class: "description" }, description));
   for (const { label, value, viewer } of entries.slice(0, LIMITS.entries)) {
     if (label) section.append(element("h3", {}, label));
-    const file = viewer === "directory" ? null : fileOf(value, location.href);
+    const file = viewer === "directory" ? null : fileOf(value, location.href, workflow);
     if (file) section.append(...renderFile(file, viewer, label ? `${title}: ${label}` : title, pending));
     else section.append(...renderValue(value, viewer));
   }
   if (entries.length > LIMITS.entries) {
-    section.append(note(`Only the first ${LIMITS.entries} of ${entries.length} values are shown.`));
+    section.append(note(`Only the first ${LIMITS.entries} values are shown.`));
   }
   return section;
 }
@@ -140,7 +151,11 @@ async function loadView(file, viewer, name, view) {
   // Only tables are read by the page; browsers load the others themselves,
   // once the headers have been checked
   const method = viewer === "table" ? "GET" : "HEAD";
-  const answer = await fetch(file.url, { method, redirect: "error" });
+  const answer = await fetch(file.url, {
+    method,
+    redirect: "error",
+    signal: AbortSignal.timeout(LIMITS.wait),
+  });
   const problem = answer.ok
     ? problemOf(viewer, answer.headers)
     : `The host can't serve the file (status ${answer.status}).`;
@@ -157,13 +172,13 @@ const RENDER = {
   html: (file, name) => [
     // `sandbox` without tokens, before the URL: no scripts, forms, pop-ups or
     // navigation of the page, and an origin of its own
-    element("iframe", { class: "report", sandbox: "", title: name, src: file.url }),
+    element("iframe", { class: "report", sandbox: "", title: name, src: limitedUrl(file, "html") }),
   ],
 
   image: (file, name, answer, view) => {
     const image = element("img", { alt: name });
     image.addEventListener("error", () => view.replaceChildren(note("The file isn't a valid image.")));
-    image.setAttribute("src", file.url);
+    image.setAttribute("src", limitedUrl(file, "image"));
     return [image];
   },
 

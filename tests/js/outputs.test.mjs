@@ -27,8 +27,13 @@ const PAGE = "http://127.0.0.1:8000/?tool=t&version=1&type=SMK#outputs";
 const FILE = "http://127.0.0.1:8000/api/outputs/file";
 const POLICY = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'";
 
+/** The picked workflow: its ids in the schema, and in URLs of the host. */
+const WORKFLOW = { trs_tool_id: "t", trs_version_id: "1", descriptor_type: "SMK" };
+const IDS = { tool: "t", version: "1", type: "SMK" };
 /** The URL of a mock file on the host. */
-const urlOf = (path) => `${FILE}?${new URLSearchParams({ tool: "t", path })}`;
+const urlOf = (path, ids = IDS) => `${FILE}?${new URLSearchParams({ ...ids, path })}`;
+/** The URL that a frame or an image loads, with the limit of its viewer. */
+const shownOf = (path, viewer) => `${urlOf(path)}&max_bytes=${LIMITS.bytes[viewer]}`;
 
 /** The schema of a file reference with a viewer. */
 const file = (widget, more = {}) => ({
@@ -39,7 +44,11 @@ const file = (widget, more = {}) => ({
 });
 
 /** An IO schema with outputs. */
-const io = (properties, more = {}) => ({ properties: { outputs: { properties } }, ...more });
+const io = (properties, more = {}) => ({
+  "x-ga4gh-workflow": WORKFLOW,
+  properties: { outputs: { properties } },
+  ...more,
+});
 
 describe("viewer", () => {
   test("follows the hint of a file reference", () => {
@@ -65,7 +74,7 @@ describe("viewer", () => {
 
 describe("URLs", () => {
   test("of files on the host are shown and downloaded through it", () => {
-    const found = fileOf(urlOf("results/a b.csv"), PAGE);
+    const found = fileOf(urlOf("results/a b.csv"), PAGE, WORKFLOW);
     assert.equal(found.name, "a b.csv");
     assert.equal(found.url, urlOf("results/a b.csv"));
     assert.equal(found.download, `${urlOf("results/a b.csv")}&download=1`);
@@ -73,31 +82,52 @@ describe("URLs", () => {
 
   test("with another scheme or place are refused", () => {
     for (const url of [
-      "javascript:alert(1)//127.0.0.1:8000/api/outputs/file?path=x",
+      "javascript:alert(1)//127.0.0.1:8000/api/outputs/file?tool=t&version=1&type=SMK&path=x",
       "data:text/html,<script>alert(1)</script>",
       "blob:http://127.0.0.1:8000/x",
       "file:///etc/passwd",
       "s3://bucket/x",
-      "ftp://127.0.0.1:8000/api/outputs/file?path=x",
-      "https://evil.example/api/outputs/file?path=x",
-      "http://127.0.0.1:8001/api/outputs/file?path=x",
-      "http://127.0.0.1:8000@evil.example/api/outputs/file?path=x",
-      "http://user:pw@127.0.0.1:8000/api/outputs/file?path=x",
-      "http://127.0.0.1:8000/api/outputs/file/../../schema?path=x",
-      "http://127.0.0.1:8000/api/schema?path=x",
+      "ftp://127.0.0.1:8000/api/outputs/file?tool=t&version=1&type=SMK&path=x",
+      "https://evil.example/api/outputs/file?tool=t&version=1&type=SMK&path=x",
+      "http://127.0.0.1:8001/api/outputs/file?tool=t&version=1&type=SMK&path=x",
+      "http://127.0.0.1:8000@evil.example/api/outputs/file?tool=t&version=1&type=SMK&path=x",
+      "http://user:pw@127.0.0.1:8000/api/outputs/file?tool=t&version=1&type=SMK&path=x",
+      "http://127.0.0.1:8000/api/outputs/file/../../schema?tool=t&version=1&type=SMK&path=x",
+      "http://127.0.0.1:8000/api/schema?tool=t&version=1&type=SMK&path=x",
       FILE,
       "//evil.example/x",
-      "/api/outputs/file?path=x",
+      "/api/outputs/file?tool=t&version=1&type=SMK&path=x",
       "",
       1,
       null,
     ]) {
-      assert.equal(fileOf(url, PAGE), null, String(url));
+      assert.equal(fileOf(url, PAGE, WORKFLOW), null, String(url));
     }
   });
 
+  test("of another workflow, or of none, are refused", () => {
+    for (const ids of [{ tool: "u" }, { version: "2" }, { type: "NFL" }, { tool: "" }]) {
+      assert.equal(fileOf(urlOf("x", { ...IDS, ...ids }), PAGE, WORKFLOW), null);
+    }
+    assert.equal(fileOf(`${FILE}?path=x`, PAGE, WORKFLOW), null);
+    assert.equal(fileOf(urlOf("x"), PAGE, undefined), null);
+  });
+
+  test("are built anew, without what else the URI has", () => {
+    const uri = `${urlOf("a")}&tool=other&path=b&download=1&max_bytes=1#x`;
+    assert.equal(fileOf(uri, PAGE, WORKFLOW).url, urlOf("a"));
+  });
+
+  test("have the scheme of the page, behind a proxy that adds TLS", () => {
+    const page = "https://localhost:8443/";
+    const found = fileOf(urlOf("a").replace("127.0.0.1:8000", "localhost:8443"), page, WORKFLOW);
+    assert.equal(new URL(found.url).origin, "https://localhost:8443");
+    assert.equal(new URL(found.download).origin, "https://localhost:8443");
+    assert.equal(fileOf(urlOf("a"), page, WORKFLOW), null);
+  });
+
   test("have names that don't pose as others", () => {
-    assert.equal(fileOf(urlOf("x/gpj.\u202Efdp.exe"), PAGE).name, "gpj.\uFFFDfdp.exe");
+    assert.equal(fileOf(urlOf("x/gpj.\u202Efdp.exe"), PAGE, WORKFLOW).name, "gpj.\uFFFDfdp.exe");
     assert.equal(visibleName("a\u2066b\u200Fc\nd"), "a\uFFFDb\uFFFDc\uFFFDd");
     assert.equal(visibleName("Größe 試料.csv"), "Größe 試料.csv");
   });
@@ -159,6 +189,18 @@ describe("empty lists and objects", () => {
       { label: "S3", value: {}, viewer: "empty" },
     ]);
     assert.deepEqual(entriesOf({}, schema, {}), [{ label: "", value: {}, viewer: "empty" }]);
+  });
+});
+
+describe("large outputs", () => {
+  test("are read only as far as they are shown", () => {
+    let read = 0;
+    const count = { get: (list, key) => ((read += /^\d+$/.test(String(key)) ? 1 : 0), list[key]) };
+    const long = new Proxy(Array(10 ** 6).fill("u"), count);
+    assert.equal(entriesOf({}, { items: { items: file() } }, [long, long]).length, LIMITS.entries + 1);
+    assert.ok(read <= LIMITS.entries + 1, String(read));
+    const keyed = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`s${i}`, [[]]]));
+    assert.equal(entriesOf({}, {}, keyed).length, LIMITS.entries + 1);
   });
 });
 
@@ -309,7 +351,7 @@ describe("rendering", () => {
 
   /** Render outputs, with the files that the host answers with. */
   async function render(properties, outputs, files = {}) {
-    answers = { object: [JSON.stringify({ mock_outputs: outputs }), "application/json"], ...files };
+    answers = { object: [JSON.stringify({ outputs: { properties }, mock_outputs: outputs }), "application/json"], ...files };
     const container = new Node("div");
     await showOutputs(container, io(properties), "?tool=t");
     return container;
@@ -341,7 +383,7 @@ describe("rendering", () => {
     assert.ok(
       Object.keys(frame.attributes).indexOf("sandbox") < Object.keys(frame.attributes).indexOf("src"),
     );
-    assert.equal(frame.attributes.src, urlOf("r.html"));
+    assert.equal(frame.attributes.src, shownOf("r.html", "html"));
     assert.equal(frame.attributes.title, "Report");
     // The page itself never reads the markup
     assert.deepEqual(requests.at(-1), [urlOf("r.html"), "HEAD"]);
@@ -353,7 +395,7 @@ describe("rendering", () => {
       { p: [urlOf("a.png"), urlOf("b.svg")] },
       { "a.png": ["x", "image/png"], "b.svg": ["<svg/>", "image/svg+xml"] },
     );
-    assert.deepEqual(page.all("img").map((i) => i.attributes.src), [urlOf("a.png")]);
+    assert.deepEqual(page.all("img").map((i) => i.attributes.src), [shownOf("a.png", "image")]);
     assert.match(page.text, /can't be shown/);
     assert.equal(page.all("a").length, 2);
     // A broken image is a note
@@ -425,7 +467,40 @@ describe("rendering", () => {
     assert.equal(page.all("td").length, LIMITS.rows);
     assert.match(page.text, new RegExp(`first ${LIMITS.rows} rows`));
     assert.equal(page.all("a").length, 1 + LIMITS.entries);
-    assert.match(page.text, new RegExp(`first ${LIMITS.entries} of ${LIMITS.entries + 1}`));
+    assert.match(page.text, new RegExp(`first ${LIMITS.entries} values`));
+  });
+
+  test("shows a limited number of outputs", async () => {
+    const outputs = Object.fromEntries(Array.from({ length: LIMITS.outputs + 1 }, (_, i) => [`o${i}`, i]));
+    const page = await render({}, outputs);
+    assert.equal(page.all("section").length, LIMITS.outputs);
+    assert.match(page.text, new RegExp(`first ${LIMITS.outputs} outputs`));
+  });
+
+  test("follows the hints that came with the outputs", async () => {
+    const outputs = { properties: { t: file(undefined, { title: "New" }) } };
+    answers.object = [JSON.stringify({ outputs, mock_outputs: { t: urlOf("t") } }), "application/json"];
+    const page = new Node("div");
+    await showOutputs(page, io({ t: file("html-viewer", { title: "Old" }) }), "?tool=t");
+    assert.equal(page.all("h2")[0].textContent, "New");
+    assert.equal(requests.length, 1);
+  });
+
+  test("gives up on a host that doesn't answer", async (context) => {
+    // Every deadline has passed already; an answer never comes
+    context.mock.method(AbortSignal, "timeout", () => AbortSignal.abort(new Error("timed out")));
+    const stall = (url, { signal }) =>
+      new Promise((_, reject) => (signal.aborted ? reject(signal.reason) : undefined));
+    const answer = globalThis.fetch;
+    context.after(() => (globalThis.fetch = answer));
+    globalThis.fetch = stall;
+    const page = new Node("div");
+    await showOutputs(page, io({}), "?tool=t");
+    assert.match(page.text, /can't be shown: Error: timed out/);
+    globalThis.fetch = (url, options) => (url.startsWith("api/") ? answer(url, options) : stall(url, options));
+    const lost = await render({ t: file("table-viewer") }, { t: urlOf("t") });
+    assert.match(lost.text, /can't be shown: Error: timed out/);
+    assert.equal(lost.all("a").length, 1);
   });
 
   test("shows other values as text, and cuts long ones", async () => {

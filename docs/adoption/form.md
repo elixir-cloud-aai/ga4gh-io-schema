@@ -280,7 +280,8 @@ of a made-up run (`mock-outputs.json`), whose URIs start with
   `mock_outputs` if the workflow has none.
 - `GET /api/outputs/file?tool=...&version=...&type=...&path=...`: a file, by
   the URL in the object. With `&download=1`, it comes as an attachment
-  (`Content-Disposition`), for outputs that a page offers for download.
+  (`Content-Disposition`), for outputs that a page offers for download. With
+  `&max_bytes=N`, a file of more than `N` bytes gets `413`.
 
 The host answers `HEAD` as `GET`, without the body, for these and all its
 other paths. The directory is found by the ids in `x-ga4gh-workflow`, and
@@ -314,16 +315,21 @@ by sample, has one entry per file, with the viewer of `items` or
 
 - **Checks first:** the page checks the content type and the size that the
   host sends before a viewer gets the file. A file that doesn't pass, or
-  is too large, gets a note and the download link. The host sets the content
+  is too large, gets a note and the download link; so does one whose check
+  takes longer than 60 seconds. Frames and images load the file by a URL with
+  `max_bytes`, so the limit also holds if the file has grown since. The host sets the content
   type by the extension of the file (`.csv`, `.tsv`, `.html`, `.png`,
   `.jpg`, `.jpeg` or `.txt`); all others are only bytes, for download.
 - **Only files on the host:** the page fetches and links a URL only if its
-  scheme is `http` or `https` and it is one of the host's own file URLs. Any
-  other value (for example, `javascript:` or the URL of another server) is
-  shown as text.
+  scheme is `http` or `https` and it is one of the host's own file URLs, for
+  the picked workflow. Any other value (for example, `javascript:`, or the URL
+  of another server or workflow) is shown as text. The page uses the URLs with
+  its own scheme, so they also work behind a proxy that adds TLS, if it passes
+  on the `Host` header.
 - **Downloads** go through the host as attachments, never as a direct link.
   Control characters and characters that change the direction of text are
-  replaced in the names of files and samples that the page shows.
+  replaced in the names of files and samples that the page shows, and in the
+  names of downloads.
 - **A frame with a URL, not `srcdoc`:** a document in `srcdoc` inherits the
   policy of the page (`default-src 'self'`), which blocks the inline styles
   and `data:` images of a report. With the file URL, the report has its own,
@@ -359,9 +365,10 @@ What the proof of concept leaves out, on purpose:
   the normalised outputs object from an [output
   normaliser](../tools/outputs.md), and the files from the storage of the
   run, through a proxy that does what the host does here.
-- **Simple viewers:** at most 20 values per output and the limits of the
-  table in [Mock outputs](#mock-outputs); a table can't be sorted or
-  searched; a frame has a fixed height; there is no viewer for text files;
+- **Simple viewers:** at most 50 outputs, 20 values per output and the
+  limits of the table in [Mock outputs](#mock-outputs); images are checked
+  by the size of the file, not by their dimensions; a table can't be sorted
+  or searched; a frame has a fixed height; there is no viewer for text files;
   directories and values that aren't files show as text, cut at 1000
   characters; and hints behind `allOf`, `anyOf` or `oneOf` aren't followed
   (such files are downloads). Links in a report don't work: the frame can't

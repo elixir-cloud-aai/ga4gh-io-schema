@@ -12,6 +12,8 @@ import { resolve } from "./form.js";
 
 /** What the tab shows at most; the notes and the docs name these limits. */
 export const LIMITS = {
+  /** Outputs of a workflow. */
+  outputs: 50,
   /** Files (or other values) of one output. */
   entries: 20,
   /** Rows of a table, without its header. */
@@ -22,12 +24,16 @@ export const LIMITS = {
   text: 1000,
   /** Size of a file, in bytes, by viewer. */
   bytes: { table: 1024 ** 2, html: 5 * 1024 ** 2, image: 5 * 1024 ** 2 },
+  /** Time for an answer of the host, which may ask the TRS first, in ms. */
+  wait: 60_000,
 };
 
 /** Schemes of URLs that are fetched or linked. */
 const SCHEMES = ["http:", "https:"];
-/** Where the host serves files (form_host.py), with safe headers. */
+/** Where the host serves files (form_host.py), with safe headers, and the
+ * query that names the workflow there, by the keys of `x-ga4gh-workflow`. */
 const FILE_PATH = "/api/outputs/file";
+const IDS = { tool: "trs_tool_id", version: "trs_version_id", type: "descriptor_type" };
 /** Viewers by the value of `x-ga4gh-ui-widget`. */
 const VIEWERS = new Map([
   ["table-viewer", "table"],
@@ -69,31 +75,49 @@ export function visibleName(name) {
 
 /**
  * Get the URLs of a file, if the page may use its URI: only those with a
- * scheme on the allow-list that name a file on the host, which serves files
- * sandboxed and as attachments. All others are neither fetched nor linked.
+ * scheme on the allow-list that name a file of the workflow on the host,
+ * which serves files sandboxed and as attachments. All others are neither
+ * fetched nor linked. The URLs are built anew, on the origin of the page: the
+ * host doesn't know if a proxy in front of it adds TLS.
  *
  * @param {*} uri The value of a file reference.
  * @param {string} page The URL of the page.
+ * @param {object} [workflow] The `x-ga4gh-workflow` of the IO schema.
  * @returns {{url: string, download: string, name: string}|null} The URL that
  *   shows the file, the one that downloads it, and its name.
  */
-export function fileOf(uri, page) {
+export function fileOf(uri, page, workflow) {
   if (typeof uri !== "string" || !URL.canParse(uri)) return null;
   const url = new URL(uri);
   const path = url.searchParams.get("path");
+  const ids = Object.entries(IDS).map(([name, key]) => [name, workflow?.[key]]);
   if (
     !SCHEMES.includes(url.protocol) ||
-    url.origin !== new URL(page).origin ||
+    url.host !== new URL(page).host ||
     url.username !== "" ||
     url.password !== "" ||
     url.pathname !== FILE_PATH ||
+    ids.some(([name, id]) => typeof id !== "string" || url.searchParams.get(name) !== id) ||
     !path
   ) {
     return null;
   }
-  const download = new URL(url);
-  download.searchParams.set("download", "1");
-  return { url: url.href, download: download.href, name: visibleName(path.split("/").at(-1)) };
+  const file = new URL(FILE_PATH, page);
+  file.search = new URLSearchParams([...ids, ["path", path]]);
+  return { url: file.href, download: `${file.href}&download=1`, name: visibleName(path.split("/").at(-1)) };
+}
+
+/**
+ * Get the URL of a file for a frame or an image, which the browser loads
+ * itself: the host refuses a file over the limit of the viewer, also if it
+ * has grown since its headers were checked.
+ *
+ * @param {{url: string}} file The file (see `fileOf`).
+ * @param {string} viewer The viewer (`html` or `image`).
+ * @returns {string} The URL.
+ */
+export function limitedUrl(file, viewer) {
+  return `${file.url}&max_bytes=${LIMITS.bytes[viewer]}`;
 }
 
 /**
@@ -101,14 +125,15 @@ export function fileOf(uri, page) {
  *
  * @param {object} root The IO schema.
  * @param {object} outputs The normalised outputs object.
- * @returns {Array<object>} For each output, in the order of the schema:
- *   `title`, `description` and `entries` (see `entriesOf`).
+ * @returns {Array<object>} For each output, in the order of the schema, up
+ *   to one more than `LIMITS.outputs`: `title`, `description` and `entries`
+ *   (see `entriesOf`).
  */
 export function outputsOf(root, outputs) {
   const schemas = root.properties?.outputs?.properties ?? {};
   const declared = Object.keys(schemas).filter((name) => Object.hasOwn(outputs, name));
   const others = Object.keys(outputs).filter((name) => !Object.hasOwn(schemas, name));
-  return [...declared, ...others].map((name) => {
+  return [...declared, ...others].slice(0, LIMITS.outputs + 1).map((name) => {
     const schema = Object.hasOwn(schemas, name) ? resolve(root, schemas[name]) : undefined;
     return {
       title: typeof schema?.title === "string" ? schema.title : name,
@@ -120,37 +145,42 @@ export function outputsOf(root, outputs) {
 
 /**
  * List the single values of an output: one per file of a list, or of files
- * keyed by sample, at any depth.
+ * keyed by sample, at any depth, up to one more than `LIMITS.entries`: the
+ * rest isn't read.
  *
  * @param {object} root The IO schema.
  * @param {*} schema The schema of the value.
  * @param {*} value The value.
- * @param {Array<string>} [path] Where the value is in the output.
  * @returns {Array<{label: string, value: *, viewer: string}>} Each value with
  *   its place in the output (`S1 / 2`, empty for the output itself) and its
  *   viewer (see `viewerOf`); `empty` for a list or an object without values.
  */
-export function entriesOf(root, schema, value, path = []) {
-  const shape = resolve(root, schema);
-  const label = visibleName(path.join(" / "));
-  if (value !== null && typeof value === "object" && Object.keys(value).length === 0) {
-    return [{ label, value, viewer: "empty" }];
-  }
-  if (Array.isArray(value)) {
-    return value.flatMap((item, index) =>
-      entriesOf(root, shape?.prefixItems?.[index] ?? shape?.items, item, [...path, String(index + 1)]),
-    );
-  }
-  if (value !== null && typeof value === "object") {
-    const members = shape?.properties ?? {};
-    return Object.entries(value).flatMap(([name, item]) =>
-      entriesOf(root, Object.hasOwn(members, name) ? members[name] : shape?.additionalProperties, item, [
-        ...path,
-        name,
-      ]),
-    );
-  }
-  return [{ label, value, viewer: viewerOf(shape) }];
+export function entriesOf(root, schema, value) {
+  const entries = [];
+  const visit = (subschema, item, path) => {
+    const shape = resolve(root, subschema);
+    const add = (viewer) => entries.push({ label: visibleName(path.join(" / ")), value: item, viewer });
+    if (item === null || typeof item !== "object") {
+      add(viewerOf(shape));
+      return;
+    }
+    let empty = true;
+    // Not Object.entries(), which would copy a long list first
+    for (const key in item) {
+      if (entries.length > LIMITS.entries) return;
+      empty = false;
+      if (Array.isArray(item)) {
+        visit(shape?.prefixItems?.[key] ?? shape?.items, item[key], [...path, String(Number(key) + 1)]);
+      } else {
+        const members = shape?.properties ?? {};
+        const member = Object.hasOwn(members, key) ? members[key] : shape?.additionalProperties;
+        visit(member, item[key], [...path, key]);
+      }
+    }
+    if (empty) add("empty");
+  };
+  visit(schema, value, []);
+  return entries;
 }
 
 /**
