@@ -1,0 +1,9 @@
+{
+  "run_id": "run-22",
+  "state": "COMPLETE",
+  "outputs": {
+    "report": "/data/runs/run-22/out/report.html",
+    "log": "/data/runs/run-22/out/run.log",
+    "index": null
+  }
+}

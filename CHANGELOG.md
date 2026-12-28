@@ -133,6 +133,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the run was non-conformant. Not breaking: file outputs already had to be
   absolute URIs. New test vectors: `file-in-all-of` and
   `all-of-several-shapes`. (#178)
+- The reference output normaliser converts optional files whose `null` branch
+  in `anyOf` or `oneOf` has other keywords next to its type, for example
+  `{"type": "null", "title": "No file"}`, or the type `["null"]`. Before, a
+  local path was kept, and the run was non-conformant. Not breaking: file
+  outputs already had to be absolute URIs. New test vector:
+  `annotated-null-branch`. (#194)
 - The conformance suite has a case for an existing rule of the meta-schema:
   `x-ga4gh-output-glob` can't be next to a `$ref` to a file reference
   (`output-glob-behind-reference`). (#178)

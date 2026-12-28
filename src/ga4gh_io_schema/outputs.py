@@ -764,9 +764,10 @@ def _branches(
         resolver: Resolver of its references.
 
     Yields:
-        A keyword and its branches, without ``{"type": "null"}``: the target
-        of ``$ref``, if it can be resolved (validation reports it if not),
-        and the branches of ``anyOf``, ``oneOf`` and ``allOf``.
+        A keyword and its branches, without those for ``null`` (see
+        :func:`_is_null`): the target of ``$ref``, if it can be resolved
+        (validation reports it if not), and the branches of ``anyOf``,
+        ``oneOf`` and ``allOf``.
     """
     if "$ref" in schema and resolver is not None:
         with contextlib.suppress(Unresolvable):
@@ -774,8 +775,21 @@ def _branches(
             yield "$ref", [(resolved.contents, resolved.resolver)]
     for keyword in ("anyOf", "oneOf", "allOf"):
         if isinstance(schema.get(keyword), list):
-            options = [b for b in schema[keyword] if b != {"type": "null"}]
+            options = [branch for branch in schema[keyword] if not _is_null(branch)]
             yield keyword, [(option, resolver) for option in options]
+
+
+def _is_null(schema: Any) -> bool:
+    """Tell whether the type of a schema is only ``null``.
+
+    Args:
+        schema: The schema.
+
+    Returns:
+        Whether it is, also with other keywords, such as a ``title``: these
+        can't allow another value.
+    """
+    return isinstance(schema, dict) and schema.get("type") in ("null", ["null"])
 
 
 def _find_files(value: Any, schemas: list[_Scope], found: set[str]) -> None:
