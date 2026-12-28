@@ -68,19 +68,6 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   whole (for example, over 1 MiB of values). The package and the profile
   are unchanged. (#157)
 
-### Changed
-
-- `validate_schema`, and with it every subcommand that reads an IO schema
-  and the host of the form, rejects a schema with a reference (`$ref` or
-  `$dynamicRef`) to content of the document that isn't a valid schema
-  (e.g., a `default` of `{"type": "bogus"}`), and names the reference and
-  its location. Before, such a schema was accepted, and checking values
-  against it raised an unexpected exception (e.g., `UnknownType`), on which
-  the host closed the connection. References to valid schemas still work
-  wherever these are. The profile and its meta-schema are unchanged, so
-  this isn't a breaking change of the profile; a schema that is rejected
-  now could not be used to check values of the input concerned. (#183)
-
 ### Security
 
 - The `snakemake` extra requires PyYAML 6.0.5 or later. `convert snakemake`
@@ -116,6 +103,19 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `--allow-unmarked-files` to `convert cwl`, `convert wdl` or `convert
   nextflow` (`allow_unmarked_files=True` in the Python API) to keep the
   previous output, and check these values on the execution side. (#128)
+- `validate_schema` rejects an IO schema with a reference (`$ref` or
+  `$dynamicRef`) to content of the document that isn't a valid schema by the
+  profile's rules, for example a `default` of `{"type": "bogus"}`, or with a
+  reference that can't be followed, such as a pointer into a string. The
+  error names the reference and its location. This applies to every
+  subcommand and function that validates an IO schema (also `convert`, for
+  its result) and to the host of the form. Before, checking values against
+  most of these schemas raised an unexpected exception (e.g., `UnknownType`),
+  on which the host closed the connection; schemas with a mistake only in an
+  annotation (e.g., `"title": 5`) or an `x-ga4gh-*` keyword of the target
+  worked, and are rejected now, too. To migrate, correct the content that the
+  reference points to. References to valid schemas still work wherever these
+  are, and the meta-schema is unchanged. (#183)
 - The `$id`s of the meta-schema and its vocabularies, and with them the
   `$schema` of IO schemas, start with
   `https://raw.githubusercontent.com/elixir-cloud-aai/ga4gh-io-schema/main/schemas/`

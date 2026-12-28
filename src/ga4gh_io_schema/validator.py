@@ -126,9 +126,10 @@ def validate_schema(
     References (``$ref`` and ``$dynamicRef``) may point to other places of
     the document, e.g., the ``default`` of an input: without
     ``meta_schema``, their targets, and what these refer to, must be valid
-    schemas too, by the same rules as every nested schema. A reference that
-    can't be resolved in the document isn't an error here, but where values
-    are validated.
+    schemas too, by the same rules as every nested schema. A reference to a
+    place that isn't in the document isn't an error here, but where values
+    are validated; one that can't be followed, e.g., a pointer into a string,
+    is.
 
     The validator of a meta-schema is set up once and reused by later calls:
     validators are cached by the content of the meta-schema and by the state

@@ -25,6 +25,7 @@ from ga4gh_io_schema.converters.common import (
     SourceError,
     json_path,
 )
+from ga4gh_io_schema.references import LISTS_OF_SCHEMAS, SINGLE_SCHEMAS
 
 #: ``$schema`` of the drafts of JSON Schema, with or without ``#``.
 _DRAFT_URI = re.compile(
@@ -34,25 +35,6 @@ _DRAFT_URI = re.compile(
 
 #: Keywords of the drafts whose values are instance data, copied unchanged.
 DATA_KEYWORDS = frozenset({"const", "default", "enum", "examples"})
-# Keywords whose value is a schema.
-_SINGLE = frozenset(
-    {
-        "additionalProperties",
-        "contains",
-        "contentSchema",
-        "else",
-        "if",
-        "items",
-        "not",
-        "propertyNames",
-        "then",
-        "unevaluatedItems",
-        "unevaluatedProperties",
-        "x-ga4gh-tabular-schema",
-    }
-)
-# Keywords whose value is a list of schemas.
-_ARRAYS = frozenset({"allOf", "anyOf", "oneOf", "prefixItems"})
 # Keywords whose value maps names to schemas (``properties`` is handled apart).
 _MAPS = frozenset({"dependentSchemas", "patternProperties"})
 #: Keywords that a file reference must not have; converters drop them.
@@ -438,9 +420,9 @@ class SchemaConverter:
                 self._merge(result, key, self._map(value, at), pointer)
             elif key == "dependentRequired" and isinstance(value, dict):
                 self._merge(result, key, copy.deepcopy(value), pointer)
-            elif key in _ARRAYS and isinstance(value, list):
+            elif key in LISTS_OF_SCHEMAS and isinstance(value, list):
                 result[key] = self._list(value, at)
-            elif key in _SINGLE:
+            elif key in SINGLE_SCHEMAS:
                 result[key] = self._schema(value, at, None)
             elif key == id_keyword and isinstance(value, str) and self.draft < 2019:
                 # Draft 4 "id", and fragments of "$id" (Drafts 6 and 7), which
@@ -630,7 +612,7 @@ class SchemaConverter:
                         else "dependentSchemas"
                     )
                 mapped.extend((renamed, name))
-            elif key in _ARRAYS or (key == "items" and tuple_items):
+            elif key in LISTS_OF_SCHEMAS or (key == "items" and tuple_items):
                 renamed = "prefixItems" if key == "items" else key
                 mapped.append(renamed)
                 if not rest or not isinstance(value, list):
@@ -638,7 +620,7 @@ class SchemaConverter:
                 index = rest.pop(0)
                 mapped.append(index)
                 node = value[int(index)] if _is_index(index, value) else None
-            elif key in _SINGLE or key == "additionalItems":
+            elif key in SINGLE_SCHEMAS or key == "additionalItems":
                 mapped.append(
                     "items" if key == "additionalItems" and tuple_items else key
                 )

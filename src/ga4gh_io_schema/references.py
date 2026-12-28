@@ -9,6 +9,7 @@ none (e.g., the ``default`` of an input), whose content the meta-schema
 doesn't check as a schema; a meta-schema can't follow references.
 """
 
+import contextlib
 from collections import deque
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, NoReturn
@@ -55,8 +56,13 @@ SINGLE_SCHEMAS = frozenset(
     }
 )
 
-# Base URI of an IO schema without an `$id`, for its local references
-_DOCUMENT_URI = "urn:ga4gh-io-schema:document"
+#: Base URI of an IO schema without an ``$id``, for its local references.
+DOCUMENT_URI = "urn:ga4gh-io-schema:document"
+
+# What `referencing` lets out besides `Unresolvable`: for pointers through a
+# string or a number and names of array items, and if it can't read a nested
+# schema of an older draft while it looks for an `$id` or an `$anchor`
+_LOOKUP_ERRORS = (AttributeError, TypeError, ValueError)
 
 
 def check_reference_targets(
@@ -65,8 +71,12 @@ def check_reference_targets(
     """Check that the local references of an IO schema point to valid schemas.
 
     Follows ``$ref`` and ``$dynamicRef``, also those of the targets, and
-    checks each target outside the places that hold schemas once.
-    References that can't be resolved in the document are left alone.
+    checks the targets outside the places that hold schemas. A target nested
+    in another one is checked with it only, so that the work doesn't grow
+    with the number of references.
+
+    References to places that aren't in the document (a missing location or
+    anchor, or another document) are left alone.
 
     Args:
         schema: The IO schema, valid against the profile.
@@ -75,91 +85,160 @@ def check_reference_targets(
 
     Raises:
         jsonschema.exceptions.ValidationError: If a reference points to
-            content that isn't a valid schema, with the location of the
-            reference.
+            content that isn't a valid schema, or can't be followed (e.g., a
+            pointer into a string), with the location of the reference.
     """
-    uri = schema.get("$id", _DOCUMENT_URI)
+    uri = schema.get("$id", DOCUMENT_URI)
     # The document only, so that nothing else is looked up or retrieved
-    registry: Registry = (
-        Registry().with_resource(uri, DRAFT202012.create_resource(schema)).crawl()
+    registry: Registry = Registry().with_resource(
+        uri, DRAFT202012.create_resource(schema)
     )
-    # The schemas known to be valid, by identity: those that the profile has
-    # checked, and the targets with the schemas nested in them
-    valid: set[int] = set()
-    # In full before the first target, so that no valid schema is checked again
-    references = deque(_references(schema, registry.resolver(uri), valid))
-    while references:
-        holder, keyword, resolver = references.popleft()
-        reference = holder[keyword]
+    # Once here instead of in every lookup that needs it; if it fails, so does
+    # the first of these lookups
+    with contextlib.suppress(*_LOOKUP_ERRORS):
+        registry = registry.crawl()
+    walk = _Walk()
+    walk.add(schema, registry.resolver(uri))
+    walk.nested.add(id(schema))
+    # The first reference to each target that the profile hasn't checked
+    targets: dict[int, tuple[dict[str, Any], str, dict[str, Any]]] = {}
+    while walk.references:
+        holder, keyword, resolver = walk.references.popleft()
         try:
-            resolved = resolver.lookup(reference)
+            resolved = resolver.lookup(holder[keyword])
         except Unresolvable:
             continue
-        # `referencing` lets these out for pointers through a string or a
-        # number, and for names of array items
-        except (AttributeError, TypeError, ValueError) as exc:
-            _fail(schema, holder, keyword, "is no location in the schema.", exc)
+        except _LOOKUP_ERRORS as exc:
+            _fail(schema, holder, keyword, "can't be resolved in the schema.", exc)
         target = resolved.contents
-        if isinstance(target, bool) or id(target) in valid:
+        if not isinstance(target, dict):
+            # Only a boolean is valid
+            _check(schema, holder, keyword, target, check)
             continue
-        try:
-            check(target)
-        except ValidationError as exc:
-            reason = f"isn't a valid schema: {exc.message}"
-            if exc.absolute_path:
-                reason += f" (at {exc.json_path} of the target)"
-            _fail(schema, holder, keyword, reason, exc)
-        references.extend(_references(target, resolved.resolver, valid))
+        if id(target) not in walk.nested:
+            targets.setdefault(id(target), (holder, keyword, target))
+        # Validators differ in whether the `$id` of a target applies to its
+        # own references
+        walk.add(target, resolved.resolver)
+        walk.add(target, _enter(target, resolved.resolver))
+    for holder, keyword, target in targets.values():
+        # Not those found later to be nested in another target
+        if id(target) not in walk.nested:
+            _check(schema, holder, keyword, target, check)
 
 
-#: A reference: the schema that holds it, its keyword, and the resolver there.
-_Reference = tuple[dict[str, Any], str, "Resolver[Any]"]
+class _Walk:
+    """The schemas visited so far.
+
+    Attributes:
+        references: The references to follow: the schema that holds each,
+            its keyword, and the resolver there.
+        nested: Identities of the schemas nested in another schema, which are
+            checked together with it.
+    """
+
+    def __init__(self) -> None:
+        """Start without schemas."""
+        self.references: deque[tuple[dict[str, Any], str, Resolver[Any]]] = deque()
+        self.nested: set[int] = set()
+        # By identity and base URI, on which the references depend
+        self._visited: set[tuple[int, str]] = set()
+
+    def add(self, schema: dict[str, Any], resolver: "Resolver[Any]") -> None:
+        """Visit a schema and the schemas nested in it.
+
+        The schema may be malformed: it is checked after its references are
+        known.
+
+        Args:
+            schema: The schema.
+            resolver: Resolver of the references of the schema.
+        """
+        stack = [(schema, resolver)]
+        while stack:
+            node, resolver = stack.pop()
+            # `referencing` has no public name for the base URI
+            key = (id(node), resolver._base_uri)
+            if key in self._visited:
+                continue
+            self._visited.add(key)
+            self.references.extend(
+                (node, keyword, resolver)
+                for keyword in ("$ref", "$dynamicRef")
+                if isinstance(node.get(keyword), str)
+            )
+            nested = _nested_schemas(node)
+            self.nested.update(map(id, nested))
+            # Reversed, as the stack is read from its end: in document order
+            stack.extend((child, _enter(child, resolver)) for child in reversed(nested))
 
 
-def _references(
-    schema: Any, resolver: "Resolver[Any]", visited: set[int]
-) -> list[_Reference]:
-    """List the references of a schema and of the schemas nested in it.
+def _nested_schemas(schema: dict[str, Any]) -> list[dict[str, Any]]:
+    """List the schemas directly in a schema, which may be malformed.
 
     Args:
         schema: The schema.
-        resolver: Resolver of the references of the schema.
-        visited: Identities of the schemas to leave out; those listed now
-            are added.
 
     Returns:
-        The references.
+        The objects among its schemas; booleans have no references.
     """
-    found: list[_Reference] = []
-    stack = [(schema, resolver)]
-    while stack:
-        node, resolver = stack.pop()
-        # Boolean schemas, and the arrays that `dependencies` may hold, have
-        # no references
-        if not isinstance(node, dict) or id(node) in visited:
-            continue
-        visited.add(id(node))
-        found.extend(
-            (node, keyword, resolver)
-            for keyword in ("$ref", "$dynamicRef")
-            if keyword in node
-        )
-        nested: list[Any] = []
-        for keyword, value in node.items():
-            if keyword in MAPS_OF_SCHEMAS:
-                nested.extend(value.values())
-            elif keyword in LISTS_OF_SCHEMAS:
-                nested.extend(value)
-            elif keyword in SINGLE_SCHEMAS:
-                nested.append(value)
-        # Reversed, as the stack is read from its end: in document order
-        for child in reversed(nested):
-            if isinstance(child, dict) and "$id" in child:
-                resource = DRAFT202012.create_resource(child)
-                stack.append((child, resolver.in_subresource(resource)))
-            else:
-                stack.append((child, resolver))
-    return found
+    nested: list[Any] = []
+    for keyword, value in schema.items():
+        if keyword in MAPS_OF_SCHEMAS and isinstance(value, dict):
+            nested.extend(value.values())
+        elif keyword in LISTS_OF_SCHEMAS and isinstance(value, list):
+            nested.extend(value)
+        elif keyword in SINGLE_SCHEMAS:
+            nested.append(value)
+    # `dependencies` may also hold arrays
+    return [child for child in nested if isinstance(child, dict)]
+
+
+def _enter(schema: dict[str, Any], resolver: "Resolver[Any]") -> "Resolver[Any]":
+    """Get the resolver in a schema, which may have an ``$id``.
+
+    Args:
+        schema: The schema, which may be malformed.
+        resolver: The resolver around it.
+
+    Returns:
+        The resolver of the references of the schema.
+    """
+    if not isinstance(schema.get("$id"), str):
+        return resolver
+    # An `$id` that isn't a URI is an error of the schema, found by its check
+    with contextlib.suppress(ValueError):
+        return resolver.in_subresource(DRAFT202012.create_resource(schema))
+    return resolver
+
+
+def _check(
+    schema: dict[str, Any],
+    holder: dict[str, Any],
+    keyword: str,
+    target: Any,
+    check: Callable[[Any], None],
+) -> None:
+    """Check the target of a reference.
+
+    Args:
+        schema: The IO schema.
+        holder: The schema that holds the reference.
+        keyword: Keyword of the reference.
+        target: What it points to.
+        check: Checks that a value is a valid schema.
+
+    Raises:
+        jsonschema.exceptions.ValidationError: If the target isn't valid,
+            with the location of the reference.
+    """
+    try:
+        check(target)
+    except ValidationError as exc:
+        reason = f"isn't a valid schema: {exc.message}"
+        if exc.absolute_path:
+            reason += f" (at {exc.json_path} of the target)"
+        _fail(schema, holder, keyword, reason, exc)
 
 
 def _fail(

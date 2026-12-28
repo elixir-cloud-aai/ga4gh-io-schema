@@ -78,7 +78,7 @@ references](../specification/files.md#values).
 
 The meta-schema checks every place of an IO schema that holds a schema, but
 it can't follow references. A `$ref` or `$dynamicRef` may point to another
-place of the document, e.g., to the `default` of an input, whose content
+place of the document, for example to the `default` of an input, whose content
 the meta-schema doesn't check as a schema. The validator checks it: the
 target must be a valid schema by the rules for nested schemas, and so must
 the targets of its own references. The error names the reference and what is
@@ -90,9 +90,10 @@ Validation Error: '$ref' points to '#/properties/inputs/properties/y/default', w
 
 - References to valid schemas are fine wherever these are; `$defs` is the
   usual place.
-- A reference that can't be resolved in the document is no error of
-  `validate`. The subcommands and functions that check values against the
-  schema report it.
+- A reference to a place that isn't in the document (for example,
+  `#/$defs/missing`, or another document) is no error of `validate`: it
+  isn't followed. A reference that can't be followed, such as a pointer into
+  a string, is an error.
 - With another meta-schema (`--meta-schema`), targets aren't checked: only
   the profile says which places hold schemas.
 

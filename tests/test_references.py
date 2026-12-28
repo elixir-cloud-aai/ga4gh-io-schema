@@ -158,7 +158,7 @@ def test_references_through_values_are_errors(reference: str) -> None:
     """
     error = error_of(io_schema({"$ref": reference}, {"default": {"n": 1, "list": []}}))
     assert error.message == (
-        f"'$ref' points to '{reference}', which is no location in the schema."
+        f"'$ref' points to '{reference}', which can't be resolved in the schema."
     )
 
 
@@ -230,6 +230,67 @@ def test_the_keywords_are_those_of_the_profile() -> None:
     assert subschemas.keys() - maps - lists == SINGLE_SCHEMAS
 
 
+def test_the_base_uri_depends_on_the_way_to_a_target() -> None:
+    """Test a reference that points elsewhere if its schema is reached directly.
+
+    Through the first target, whose ``$id`` applies, ``#/default`` points to
+    nothing; through the second, it points to the default of the root.
+    """
+    target = {"not": {"$id": "https://example.org/x", "$ref": "#/default"}}
+    schema = io_schema(
+        {"allOf": [{"$ref": TARGET}, {"$ref": f"{TARGET}/not"}]},
+        {"default": target},
+        default={"type": "bogus"},
+    )
+    assert "points to '#/default'" in error_of(schema).message
+
+
+def test_the_id_of_a_target_applies_to_its_references() -> None:
+    """Test a target that is a resource of its own."""
+    target = {"$id": "https://example.org/v2/a", "$ref": "b#/default"}
+    schema = io_schema({"$ref": TARGET}, {"default": target})
+    schema["$defs"] = {
+        "b": {"$id": "https://example.org/v2/b", "default": {"type": "bogus"}}
+    }
+    assert "points to 'b#/default'" in error_of(schema).message
+
+
+@pytest.mark.parametrize("identifier", [5, "http://[", "a b"])
+def test_malformed_ids_of_targets_are_errors(identifier: Any) -> None:
+    """Test an ``$id`` that isn't a URI reference.
+
+    Args:
+        identifier: The ``$id``.
+    """
+    target = {"$id": identifier}
+    message = error_of(io_schema({"$ref": TARGET}, {"default": target})).message
+    assert "(at $['$id'] of the target)" in message
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "dependencies": {"a": {}, "b": ["c"]},
+        },
+        {"$schema": "http://json-schema.org/draft-03/schema#", "extends": 5},
+        {"$schema": "http://json-schema.org/draft-04/schema#", "id": 5},
+    ],
+)
+def test_nested_schemas_of_older_drafts(schema: dict[str, Any]) -> None:
+    """Test schemas in which ``referencing`` can't look for identifiers.
+
+    Args:
+        schema: The nested schema, valid against the profile.
+    """
+    validate_schema(io_schema(schema))
+    validate_schema(io_schema(schema, {"$ref": "#/$defs/a"}, **{"$defs": {"a": {}}}))
+    # Needs the identifiers of the document, as the check of values does
+    error = error_of(io_schema(schema, {"$ref": "#a"}))
+    assert "can't be resolved" in error.message
+
+
 def test_each_target_is_checked_once() -> None:
     """Test that shared and mutual targets aren't checked again."""
     count = 50
@@ -244,3 +305,19 @@ def test_each_target_is_checked_once() -> None:
     checked: list[Any] = []
     check_reference_targets(schema, checked.append)
     assert checked == targets
+
+
+def test_nested_targets_are_checked_with_the_outermost() -> None:
+    """Test that targets nested in each other aren't checked one by one.
+
+    The time would grow with the depth times the size, for a schema that may
+    come from anywhere.
+    """
+    target: dict[str, Any] = {}
+    for _ in range(40):
+        target = {"not": target}
+    references = [{"$ref": TARGET + "/not" * depth} for depth in range(40, -1, -1)]
+    schema = io_schema({"allOf": references}, {"default": target})
+    checked: list[Any] = []
+    check_reference_targets(schema, checked.append)
+    assert checked == [target]
