@@ -90,7 +90,7 @@ Options:
   in the TRS always have a TRS `workflow_url`. An empty `--wes-url` is the
   same as none.
 - `--mock-outputs-dir DIR`: a directory whose subdirectories are workflows
-  (e.g., `examples/workflows`); the host serves the [mock
+  (for example, `examples/workflows`); the host serves the [mock
   outputs](#mock-outputs) that they have. Without it, no workflow has any.
 - `--host` and `--port`: the address to bind; the default is
   `127.0.0.1:8000`.
@@ -275,14 +275,15 @@ of a made-up run (`mock-outputs.json`), whose URIs start with
   the URL in the object. With `&download=1`, it comes as an attachment
   (`Content-Disposition`), for outputs that a page offers for download.
 
-`HEAD` works too. The directory is found by the ids in `x-ga4gh-workflow`, and
+The host answers `HEAD` as `GET`, without the body, for these and all its
+other paths. The directory is found by the ids in `x-ga4gh-workflow`, and
 everything is read again on each request. The files are treated as untrusted,
 as [Rendering schemas and
 outputs](../security.md#rendering-schemas-and-outputs) says:
 
 - **Only listed files:** a file that the object doesn't list gets `404`, and
   so does one behind a symbolic link. An object that lists an unsafe path
-  (e.g., with a `..` segment, by the checks for [listed
+  (for example, with a `..` segment, by the checks for [listed
   paths](../specification/outputs.md#x-ga4gh-output-glob)) is an error
   (`500`), and none of its files is served.
 - **No scripts in the origin of the page:** every file has
