@@ -103,9 +103,10 @@ Rules for values found by name:
 - A schema without a shape of its own, that is, without `x-ga4gh-file`,
   `items`, `prefixItems`, `properties` and `additionalProperties`, is
   replaced by the first of these that leads to one: the target of a local
-  `$ref`; the single branch of `anyOf` or `oneOf` besides
-  `{"type": "null"}` (for example, an optional file in a WDL struct, as the
-  [WDL converter](convert-wdl.md) writes it); or a branch of `allOf` (for
+  `$ref`; the single branch of `anyOf` or `oneOf` besides those of type
+  `null`, which may have annotations (for example, an optional file in a WDL
+  struct, as the [WDL converter](convert-wdl.md) writes it, or one next to
+  `{"type": "null", "title": "No file"}`); or a branch of `allOf` (for
   example, a shared definition with a `title` next to it), if no other
   branch of it leads to a shape.
 - Other values (also tuples with `prefixItems`, and values of unions with
