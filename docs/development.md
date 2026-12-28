@@ -38,9 +38,10 @@ subcommands; a change of the engine bindings comes with new or changed
 vectors. `tests/test_cli_framework.py` tests the shared conventions of all
 subcommands (standard input, `--output`, `--json`, exit codes) and the
 subcommand registry.
-`tests/test_form_host.py` and `tests/test_sheets.py` test the host of the
+`tests/test_form_host.py`, `tests/test_sheets.py` and
+`tests/test_mock_outputs.py` test the host of the
 [form](adoption/form.md) (`prototype/host/`), with the sample sheets that it
-writes, and `tests/test_trs_stub.py` the TRS stub of the
+writes and the mock outputs that it serves, and `tests/test_trs_stub.py` the TRS stub of the
 [prototype](adoption/prototype.md) (`prototype/trs-stub/`) over HTTP;
 `prototype/` counts towards the coverage of `pytest`, but isn't part of
 the package. `tests/test_prototype_e2e.py` tests the running prototype
@@ -73,8 +74,9 @@ version is also that of the job "Test (lowest dependencies)" (see
 
 `tests/js/` runs the conformance suite and the examples through JavaScript
 validators (Ajv and @hyperjump/json-schema), offline, as described in
-[JavaScript validators](tools/javascript.md). `form.test.mjs` tests the
-logic of the [form proof of concept](adoption/form.md). CI runs them in the
+[JavaScript validators](tools/javascript.md). `form.test.mjs`,
+`tabs.test.mjs` and `theme.test.mjs` test the logic of the [form proof of
+concept](adoption/form.md) and its page. CI runs them in the
 job `Test (JavaScript)`. It needs Node.js 22 or later:
 
 ```bash

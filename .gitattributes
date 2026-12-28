@@ -11,3 +11,5 @@ examples/workflows/** text eol=lf
 # (CSV with CRLF after every record): keep their bytes as they are
 examples/workflows/*/samplesheet.csv -text
 examples/demo/data/*.bam binary
+# Mock outputs of seeded workflows: images are not text
+examples/workflows/**/*.png binary

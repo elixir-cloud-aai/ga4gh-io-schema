@@ -18,7 +18,8 @@ request; only if it is given the URL of a WES, it also submits it there on
 request and shows the run id and state. A bearer token for the WES, if it
 needs one, comes from the environment (``WES_TOKEN``, or a file named by
 ``WES_TOKEN_FILE``; see :func:`read_token`); it is sent to the WES only, over
-``https`` only, and never reaches the page.
+``https`` only, and never reaches the page. With ``--mock-outputs-dir``, it
+also serves mock outputs of the seeded workflows (see ``mock_outputs.py``).
 
 Run it with ``python prototype/host/form_host.py`` and open
 http://127.0.0.1:8000/.
@@ -42,6 +43,7 @@ from pathlib import Path
 from typing import Any
 
 import jsonschema
+import mock_outputs
 from jsonschema.validators import Draft202012Validator
 from referencing import Registry
 from referencing.exceptions import Unresolvable
@@ -72,6 +74,7 @@ STATIC = {
     "/form.js": ("form.js", "text/javascript; charset=utf-8"),
     "/io-schema-form.js": ("io-schema-form.js", "text/javascript; charset=utf-8"),
     "/tabs.js": ("tabs.js", "text/javascript; charset=utf-8"),
+    "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),
 }
 #: Largest request body that the host reads, in bytes; also in ``app.js``.
 MAX_BODY = 1024 * 1024
@@ -1179,6 +1182,8 @@ class FormHost(ThreadingHTTPServer):
         wes_token: Bearer token for the WES, if it needs one; sent to the
             WES only, and redacted from the answers of the WES that the
             host passes on to the page.
+        mock_outputs_dir: Directory whose subdirectories are workflows with
+            mock outputs, if any; read again for each request.
     """
 
     def __init__(
@@ -1190,6 +1195,7 @@ class FormHost(ThreadingHTTPServer):
         wes_url: str | None = None,
         trs_url: str | None = None,
         wes_token: str | None = None,
+        mock_outputs_dir: Path | None = None,
     ) -> None:
         """Bind the server.
 
@@ -1204,6 +1210,8 @@ class FormHost(ThreadingHTTPServer):
                 nothing is sent.
             trs_url: Base URL of a TRS API whose workflows users can pick.
             wes_token: Bearer token for the WES (see :func:`read_token`).
+            mock_outputs_dir: Directory whose subdirectories are workflows
+                with mock outputs; without it, no workflow has any.
         """
         super().__init__(address, FormHandler)
         self.schema = schema
@@ -1212,6 +1220,7 @@ class FormHost(ThreadingHTTPServer):
         self.wes_url = wes_url
         self.trs_url = trs_url
         self.wes_token = wes_token
+        self.mock_outputs_dir = mock_outputs_dir
 
 
 class FormHandler(BaseHTTPRequestHandler):
@@ -1228,7 +1237,9 @@ class FormHandler(BaseHTTPRequestHandler):
         WES (``{"wes": true}``) and whether a token is sent with them
         (``wes_token``, a boolean, never the token) and, with a TRS, lists
         its ``workflows`` (see :func:`list_workflows`), or gives
-        ``trs_error``.
+        ``trs_error``. ``/api/outputs`` and ``/api/outputs/file`` are the
+        mock outputs of a workflow (see :meth:`_mock_outputs` and
+        :meth:`_mock_file`).
         """
         path = urllib.parse.urlsplit(self.path).path
         if path.startswith("/api/") and not self._same_origin():
@@ -1239,11 +1250,19 @@ class FormHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, selected[0])
         elif path == "/api/config":
             self._send_json(HTTPStatus.OK, self._config())
+        elif path == "/api/outputs":
+            self._mock_outputs()
+        elif path == "/api/outputs/file":
+            self._mock_file()
         elif path in STATIC:
             name, media_type = STATIC[path]
             self._send(HTTPStatus.OK, media_type, (HERE / name).read_bytes())
         else:
             self._send_json(HTTPStatus.NOT_FOUND, {"msg": "Not found"})
+
+    def do_HEAD(self) -> None:  # noqa: N802 - name defined by http.server
+        """Answer as for GET, without the body (see :meth:`_send`)."""
+        self.do_GET()
 
     def do_POST(self) -> None:  # noqa: N802 - name defined by http.server
         """Turn the values of the form into a run request, or submit it.
@@ -1364,6 +1383,46 @@ class FormHandler(BaseHTTPRequestHandler):
             return None
         return self.server.schema, self.server.workflow_url
 
+    def _mock_outputs(self) -> None:
+        """Serve the outputs of a workflow and its mock outputs.
+
+        The workflow is picked as for ``/api/schema``; the body is that of
+        :func:`mock_outputs.describe`, with the files at ``/api/outputs/file``.
+        """
+        selected = self._selected()
+        if selected is None:
+            return
+        root = self.server.mock_outputs_dir
+        file_url = f"http://{self.headers.get('Host')}/api/outputs/file"
+        try:
+            body = mock_outputs.describe(root, selected[0], file_url)
+        except mock_outputs.FAILURES as exc:
+            self._mock_failure(exc)
+            return
+        self._send_json(HTTPStatus.OK, body)
+
+    def _mock_file(self) -> None:
+        """Serve a listed mock output file (see :func:`mock_outputs.find_file`)."""
+        query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
+        try:
+            found = mock_outputs.find_file(self.server.mock_outputs_dir, query)
+        except mock_outputs.FAILURES as exc:
+            self._mock_failure(exc)
+            return
+        if found is None:
+            self._send_json(HTTPStatus.NOT_FOUND, {"msg": "Not found"})
+            return
+        self._send(HTTPStatus.OK, *found)
+
+    def _mock_failure(self, exc: Exception) -> None:
+        """Send the error of mock outputs that can't be read.
+
+        Args:
+            exc: The failure.
+        """
+        error = {"pointer": "", "message": f"Can't read the mock outputs: {exc}"}
+        self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"errors": [error]})
+
     def _same_origin(self) -> bool:
         """Check that a request comes from a page of the host itself.
 
@@ -1420,21 +1479,35 @@ class FormHandler(BaseHTTPRequestHandler):
         data = json.dumps(body, indent=2).encode("utf-8")
         self._send(status, "application/json", data)
 
-    def _send(self, status: HTTPStatus, media_type: str, data: bytes) -> None:
+    def _send(
+        self,
+        status: HTTPStatus,
+        media_type: str,
+        data: bytes,
+        headers: Mapping[str, str] | None = None,
+    ) -> None:
         """Send a response, with headers that keep the page to its own files.
+
+        The answer to a HEAD request has the same headers and no body.
 
         Args:
             status: HTTP status.
             media_type: Value of ``Content-Type``.
             data: The body.
+            headers: Further headers, or other values for the default ones.
         """
         self.send_response(status)
         self.send_header("Content-Type", media_type)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Content-Security-Policy", "default-src 'self'")
-        self.send_header("X-Content-Type-Options", "nosniff")
+        defaults = {
+            "Content-Security-Policy": "default-src 'self'",
+            "X-Content-Type-Options": "nosniff",
+        }
+        for name, value in {**defaults, **(headers or {})}.items():
+            self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(data)
+        if self.command != "HEAD":
+            self.wfile.write(data)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -1480,6 +1553,15 @@ def _parser() -> argparse.ArgumentParser:
         help="base URL of a WES API to submit runs to, e.g., "
         "http://127.0.0.1:8081/ga4gh/wes/v1 (default, or if empty: none; run "
         "requests are shown, not sent)",
+    )
+    parser.add_argument(
+        "--mock-outputs-dir",
+        type=Path,
+        metavar="DIR",
+        help="directory whose subdirectories are workflows, e.g., "
+        "examples/workflows: serve the mock outputs that they have "
+        "(mock-outputs.json and the files that it lists in mock-outputs/), "
+        "read again on every request (default: none)",
     )
     # No option for the token itself: arguments show up in process lists
     parser.epilog = (
@@ -1589,6 +1671,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.wes_url,
         args.trs_url,
         token,
+        args.mock_outputs_dir,
     )
     # The bound address, which `server_address` is set to as well; typeshed
     # types `server_address` with bytes, which f-strings would print as b'...'

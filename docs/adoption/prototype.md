@@ -17,7 +17,9 @@ and aren't for deployment: no authentication, no TLS, no persistence (see
   the short commands.
 - Ports `8000` and `8080` free on `127.0.0.1` (or others, see
   [Testbed](testbed.md#run-it)).
-- A web browser.
+- A current web browser: the colours of the page use the CSS function
+  [`light-dark()`](https://developer.mozilla.org/en-US/docs/Web/CSS/color_value/light-dark)
+  (Chrome 123, Firefox 120, Safari 17.5 or later).
 - Network access for the first build only: it pulls `python:3.13-alpine`
   and installs this package with the versions of its dependencies locked
   in `uv.lock`, from PyPI. Nothing else
@@ -42,7 +44,7 @@ are healthy:
 | Service | Port | What it is |
 | --- | --- | --- |
 | `trs-stub` | `127.0.0.1:8080` | The [TRS stub](#trs-stub), with the demo workflow (`examples/demo/`), the [seeded workflows](testbed.md#the-seeded-workflows) (`examples/workflows/`) and their IO schemas, read from the checkout on every request. |
-| `host` | `127.0.0.1:8000` | The [host of the form](form.md), which picks workflows from the stub (`--trs-url http://trs-stub:8080/ga4gh/trs/v2`). |
+| `host` | `127.0.0.1:8000` | The [host of the form](form.md), which picks workflows from the stub (`--trs-url http://trs-stub:8080/ga4gh/trs/v2`) and serves the [mock outputs](testbed.md#mock-outputs) of the checkout (`--mock-outputs-dir examples/workflows`). |
 
 Then open <http://127.0.0.1:8000/>. `make demo-down` stops the stack and
 removes its containers. The [testbed](testbed.md) page has the details:
@@ -66,6 +68,13 @@ and picking another workflow keeps it open.
 
 ![The Outputs tab, open, with the note that its outputs will be mock
 data.](../assets/prototype/outputs.png)
+
+The buttons **System**, **Light** and **Dark** in the header set the colour
+scheme of the page. It follows the system until you pick light or dark; the
+browser remembers your pick for this address, also after a reload, and
+"System" goes back to following the system. If the browser blocks storage,
+the buttons still work, but a pick is lost when the page loads again (also
+when you pick another workflow).
 
 ### 1. Pick a workflow in TRS
 
@@ -240,10 +249,17 @@ python prototype/trs-stub/trs_stub.py
 python prototype/host/form_host.py --trs-url http://127.0.0.1:8080/ga4gh/trs/v2
 ```
 
+This serves the WDL demo only; for the seeded workflows and the mock outputs
+too, add `--workflow examples/demo --workflows-dir examples/workflows
+--reload` to the first command and `--mock-outputs-dir examples/workflows` to
+the second.
+
 ## What it doesn't do
 
-- **No outputs:** it stops at the run request (or the run id and state);
-  it doesn't follow a run or show its outputs. The [end-to-end
+- **No outputs of runs:** it stops at the run request (or the run id and
+  state); it doesn't follow a run or show its outputs. The host serves [mock
+  outputs](testbed.md#mock-outputs) for one seeded workflow, which the page
+  doesn't show yet. The [end-to-end
   demo](demo.md) normalises the outputs of a run with the [output
   normaliser](../tools/outputs.md).
 - **Small workflows:** the stub serves the WDL demo and small seeded
@@ -254,7 +270,8 @@ python prototype/host/form_host.py --trs-url http://127.0.0.1:8080/ga4gh/trs/v2
   is set; the ports are bound to `127.0.0.1`. Keep it there: with a token,
   anyone who can reach the page submits runs under the token's identity.
 - **No persistence and no service registry:** the TRS and the WES are
-  given by URL; nothing is stored.
+  given by URL; nothing is stored, apart from the colour scheme that you
+  pick, in your browser.
 
 ## Test it
 
@@ -262,8 +279,9 @@ CI's job "End-to-end test" starts the stack and runs
 `tests/test_prototype_e2e.py`, which takes the path above twice: over the
 host's HTTP API, as the page does, and in a browser (Chromium, driven by
 Playwright), as a user does; it also gets the run requests of the seeded
-workflows, fills in the sample sheet as a table, and edits a schema of the
-checkout while the stack runs (and restores it). Locally:
+workflows and the mock outputs, fills in the sample sheet as a table,
+switches the tabs and the colour scheme, and edits files of the checkout
+while the stack runs (and restores them). Locally:
 
 ```bash
 pip install -e ".[e2e]"
@@ -284,12 +302,12 @@ installed Chrome instead of Playwright's Chromium.
 All parts are in `prototype/` (see its `README.md`): the TRS stub in
 `trs-stub/`, the host of the form and the page in `host/` ([Form proof of
 concept](form.md)), and `Dockerfile` and `compose.yaml`; the `Makefile` at
-the root has the short commands. The stub's container mounts `examples/`
+the root has the short commands. The containers mount `examples/`
 of the checkout read-only. The image, from `python:3.13-alpine` (pinned to
 a digest) with this package and the versions of `uv.lock` installed, runs
 as an unprivileged user, with the files it copies readable for that user
-whatever the umask of the checkout; `make demo` runs the stub as the user
-running it instead (`DEMO_UID` and `DEMO_GID` without `make`), so that it
+whatever the umask of the checkout; `make demo` runs both as the user
+running it instead (`DEMO_UID` and `DEMO_GID` without `make`), so that they
 can read the mount if only that user can. The containers are read-only,
 without capabilities, and their ports are bound to `127.0.0.1`. The root
 `.dockerignore` keeps the build context

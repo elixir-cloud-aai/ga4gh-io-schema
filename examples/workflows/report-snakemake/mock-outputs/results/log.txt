@@ -1,0 +1,5 @@
+Title: Little report with <em>markup</em>
+Date: 2026-12-28
+Colour: #2ca02c
+Notes: Made up for the demo. Clients show <b>markup</b> as text, not as <b>markup</b>: this <script>alert('note')</script> is a word of the notes, not a script of the page.
+Wrote results/report.html
