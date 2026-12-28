@@ -1,0 +1,9 @@
+{
+  "description": "Several branches of allOf give the value a shape (both have items), so the value is kept as it is. A local path isn't valid for a file reference, so the run is non-conformant.",
+  "conformance": "non-conformant",
+  "outputs": {
+    "reads": [
+      "/data/runs/run-20/out/s1.bam"
+    ]
+  }
+}

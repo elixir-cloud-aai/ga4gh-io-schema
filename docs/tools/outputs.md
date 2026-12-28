@@ -63,7 +63,7 @@ The command writes a report (indented JSON; one line with `--json`):
 | `ambiguous` | Outputs of one file whose glob matches several files, with the URIs of the matches. The outputs are absent. |
 | `unconverted` | Outputs reported by name whose values can't be given as URIs (e.g., a local path outside `--local-dir`, or a relative path without `--output-dir`), with the reason. The outputs are absent. |
 | `undeclared` | Outputs that the engine reports by name but the schema doesn't declare: an object with their names in the engine as keys and their values. Clients MAY offer them for download, as files without a description. |
-| `unmatchedFiles` | URIs of listed files that no output found. |
+| `unmatchedFiles` | URIs of listed files that no output found, by glob or as a value in the place of a file reference, in any branch of its schema. A text output that equals the URI of a file doesn't count. |
 | `skippedFiles` | Entries of the listing that failed the checks of [`x-ga4gh-output-glob`](../specification/outputs.md#x-ga4gh-output-glob) (e.g., a `..` segment, or an encoded `/`), with the reason. The user information, query and fragment of a skipped URI are removed (they may carry credentials, e.g., of a presigned URL), and entries that are objects or arrays are given by their type only (`{"type": "object"}`). |
 
 The exit status is 0 whenever the outputs could be normalised, also for
@@ -92,15 +92,24 @@ Rules for values found by name:
   than `file:` are kept as they are; absolute paths and `file:` URIs (of no
   host or `localhost`) under `--local-dir`, and relative paths, become URIs
   under `--output-dir`, built as for listed files (each segment
-  percent-encoded); others, Windows paths (e.g., `C:\data\r.html`, whose
+  percent-encoded). A directory output can be `--local-dir` itself, with or
+  without a trailing `/`: its value is the URI of `--output-dir`, without a
+  trailing `/`. Other paths, Windows paths (e.g., `C:\data\r.html`, whose
   drive letter would look like a scheme), and `File` or `Directory`
   objects without `location` or `path` are reported as `unconverted`.
-- Arrays, objects with `properties` (records), objects with a file
-  reference as `additionalProperties` (files keyed by name), and `anyOf` or
-  `oneOf` with a single branch besides `{"type": "null"}` (e.g., an optional
-  file in a WDL struct, as the [WDL converter](convert-wdl.md) writes it) are
-  converted item by item, following local `$ref`s. Other values (also tuples
-  with `prefixItems`) are kept as they are, for validation to report.
+- Arrays, objects with `properties` (records) and objects with a file
+  reference as `additionalProperties` (files keyed by name) are converted
+  item by item.
+- A schema without a shape of its own, that is, without `x-ga4gh-file`,
+  `items`, `prefixItems`, `properties` and `additionalProperties`, is
+  replaced by the first of these that leads to one: the target of a local
+  `$ref`; the single branch of `anyOf` or `oneOf` besides
+  `{"type": "null"}` (for example, an optional file in a WDL struct, as the
+  [WDL converter](convert-wdl.md) writes it); or a branch of `allOf` (for
+  example, a shared definition with a `title` next to it), if no other
+  branch of it leads to a shape.
+- Other values (also tuples with `prefixItems`, and values of unions with
+  several branches) are kept as they are, for validation to report.
 - `null` outputs are absent, and `null` items of arrays are left out (e.g.,
   WDL `Array[File?]`). `null` values inside objects (e.g., an optional member
   of a struct or record) are kept: the schema says whether they are allowed.

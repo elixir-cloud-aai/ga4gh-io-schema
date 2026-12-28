@@ -1,0 +1,49 @@
+{
+  "$schema": "https://raw.githubusercontent.com/elixir-cloud-aai/ga4gh-io-schema/main/schemas/ga4gh-io-profile.schema.json",
+  "$id": "https://example.org/schemas/text-equals-file-uri/1.0.0",
+  "x-ga4gh-workflow": {
+    "descriptor_type": "CWL",
+    "descriptor_type_version": "v1.2"
+  },
+  "type": "object",
+  "properties": {
+    "inputs": {
+      "type": "object",
+      "properties": {}
+    },
+    "outputs": {
+      "type": "object",
+      "properties": {
+        "log_uri": {
+          "type": "string"
+        },
+        "report": {
+          "type": "string",
+          "x-ga4gh-file": {
+            "kind": "file"
+          }
+        },
+        "reads": {
+          "anyOf": [
+            {
+              "type": "string",
+              "x-ga4gh-file": {
+                "kind": "file"
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "x-ga4gh-file": {
+                  "kind": "file"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

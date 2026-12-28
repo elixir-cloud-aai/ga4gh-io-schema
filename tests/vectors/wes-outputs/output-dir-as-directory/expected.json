@@ -1,0 +1,12 @@
+{
+  "description": "A Directory output that is the output directory itself, as a path with and without a trailing slash and as a CWL Directory object: its value is the URI of the output directory, without a trailing slash. A file output can't be the output directory; it is reported, not converted.",
+  "conformance": "conformant",
+  "outputs": {
+    "results": "s3://example-bucket/runs/run-20",
+    "results_slash": "s3://example-bucket/runs/run-20",
+    "results_object": "s3://example-bucket/runs/run-20"
+  },
+  "unconverted": [
+    "report"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "run_id": "run-20",
+  "state": "COMPLETE",
+  "outputs": {
+    "report": "/data/runs/run-20/out/report.html",
+    "reads": [
+      "/data/runs/run-20/out/s1.bam",
+      "/data/runs/run-20/out/s 2.bam"
+    ],
+    "log": {
+      "class": "File",
+      "location": "file:///data/runs/run-20/out/run.log"
+    }
+  }
+}
