@@ -57,7 +57,7 @@ describe("viewer", () => {
   test("is only for files", () => {
     assert.equal(viewerOf({ type: "string", "x-ga4gh-ui-widget": "html-viewer" }), "none");
     const directory = { "x-ga4gh-file": { kind: "directory" }, "x-ga4gh-ui-widget": "html-viewer" };
-    assert.equal(viewerOf(directory), "none");
+    assert.equal(viewerOf(directory), "directory");
     assert.equal(viewerOf(true), "none");
     assert.equal(viewerOf(undefined), "none");
   });
@@ -147,6 +147,18 @@ describe("outputs", () => {
   test("keep values that aren't files, and those that don't fit the schema", () => {
     assert.deepEqual(entriesOf({}, { type: "integer" }, 7), [{ label: "", value: 7, viewer: "none" }]);
     assert.deepEqual(entriesOf({}, file(), [null]), [{ label: "1", value: null, viewer: "none" }]);
+  });
+});
+
+describe("empty lists and objects", () => {
+  test("keep their place in an output", () => {
+    const schema = { additionalProperties: { items: file() } };
+    assert.deepEqual(entriesOf({}, schema, { S1: [], S2: ["u"], S3: {} }), [
+      { label: "S1", value: [], viewer: "empty" },
+      { label: "S2 / 1", value: "u", viewer: "download" },
+      { label: "S3", value: {}, viewer: "empty" },
+    ]);
+    assert.deepEqual(entriesOf({}, schema, {}), [{ label: "", value: {}, viewer: "empty" }]);
   });
 });
 
@@ -357,6 +369,40 @@ describe("rendering", () => {
     assert.equal(link.attributes.href, `${urlOf("l.txt")}&download=1`);
     // Nothing is fetched but the object
     assert.equal(requests.length, 1);
+  });
+
+  test("splits a TSV file at tabs only", async () => {
+    const page = await render(
+      { t: file("table-viewer") },
+      { t: urlOf("t.tsv") },
+      { "t.tsv": ['a\tb\n"x,y"\t1\n', "text/tab-separated-values; charset=utf-8"] },
+    );
+    assert.deepEqual(page.all("td").map((cell) => cell.textContent), ['"x,y"', "1"]);
+  });
+
+  test("offers a download if a file can't be fetched", async () => {
+    const answer = globalThis.fetch;
+    globalThis.fetch = async (url, options) => {
+      if (url.startsWith("api/outputs?")) return answer(url, options);
+      throw new TypeError("connection lost");
+    };
+    const page = await render({ t: file("table-viewer") }, { t: urlOf("t.csv") });
+    assert.match(page.text, /connection lost/);
+    assert.equal(page.all("a").length, 1);
+  });
+
+  test("names directories, without a link, and empty lists", async () => {
+    const directory = { type: "string", "x-ga4gh-file": { kind: "directory" } };
+    const page = await render({ d: directory, l: { items: file() } }, { d: urlOf("results"), l: [] });
+    assert.match(page.text, /path=results/);
+    assert.match(page.text, /directory/);
+    assert.match(page.text, /\(empty\)/);
+    assert.deepEqual(page.all("a"), []);
+  });
+
+  test("shows names of samples that don't pose as others", async () => {
+    const page = await render({ s: { additionalProperties: file() } }, { s: { "a\u202Eb": urlOf("x") } });
+    assert.equal(page.all("h3")[0].textContent, "a\uFFFDb");
   });
 
   test("neither fetches nor links URLs off the allow-list", async () => {

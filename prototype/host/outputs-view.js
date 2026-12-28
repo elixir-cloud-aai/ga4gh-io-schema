@@ -74,10 +74,9 @@ function renderOutput({ title, description, entries }, pending) {
   const section = element("section", { class: "card output" });
   section.append(element("h2", {}, title));
   if (description) section.append(element("p", { class: "description" }, description));
-  if (entries.length === 0) section.append(note("(empty)"));
   for (const { label, value, viewer } of entries.slice(0, LIMITS.entries)) {
     if (label) section.append(element("h3", {}, label));
-    const file = fileOf(value, location.href);
+    const file = viewer === "directory" ? null : fileOf(value, location.href);
     if (file) section.append(...renderFile(file, viewer, label ? `${title}: ${label}` : title, pending));
     else section.append(...renderValue(value, viewer));
   }
@@ -91,14 +90,16 @@ function renderOutput({ title, description, entries }, pending) {
  * Render a value that isn't a file on the host, as text.
  *
  * @param {*} value The value.
- * @param {string} viewer Its viewer; `none` for values that aren't files.
+ * @param {string} viewer Its viewer, or `none`, `empty` or `directory`.
  * @returns {Array<HTMLElement>} The elements.
  */
 function renderValue(value, viewer) {
+  if (viewer === "empty") return [note("(empty)")];
   const text = typeof value === "string" ? value : JSON.stringify(value);
   const cut = text.length > LIMITS.text ? `${text.slice(0, LIMITS.text)}…` : text;
   const shown = element("p", { class: "value" }, cut);
   if (viewer === "none") return [shown];
+  if (viewer === "directory") return [shown, note("This is a directory: there is no viewer or download for it.")];
   return [shown, note("This file isn't on the host: it is neither shown nor linked.")];
 }
 

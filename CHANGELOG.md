@@ -21,9 +21,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   page, the host's API or its output; `make demo` still sends nothing.
   (#151)
 - The demo page has two tabs under the header: Inputs, with the form and
-  the run request as before, and Outputs, for mock outputs (#162). The tabs follow the ARIA tab pattern
-  (arrow keys, Home, End) and the open tab is kept in the URL fragment
-  (`#outputs`). (#160)
+  the run request as before, and Outputs, for mock outputs (#162).
+  The tabs follow the ARIA tab pattern (arrow keys, Home, End) and the open
+  tab is kept in the URL fragment (`#outputs`). (#160)
 - The demo workflow has a table output, `read_counts`: the mapped and
   unmapped reads per reference sequence before and after filtering, as
   tab-separated values with `table-viewer`, so that a run shows both viewers

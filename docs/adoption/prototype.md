@@ -284,9 +284,9 @@ the second.
 
 - **No outputs of runs:** it stops at the run request (or the run id and
   state); it doesn't follow a run or show its outputs. The Outputs tab shows
-  [mock outputs](testbed.md#mock-outputs), which one seeded workflow has. The [end-to-end
-  demo](demo.md) normalises the outputs of a run with the [output
-  normaliser](../tools/outputs.md).
+  [mock outputs](testbed.md#mock-outputs), which one seeded workflow has.
+  The [end-to-end demo](demo.md) normalises the outputs of a run with the
+  [output normaliser](../tools/outputs.md).
 - **Small workflows:** the stub serves the WDL demo and small seeded
   workflows in CWL, Nextflow (two, one with a sample sheet) and Snakemake,
   each a single file; none of them is run.

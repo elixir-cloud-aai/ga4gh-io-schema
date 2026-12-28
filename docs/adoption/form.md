@@ -259,7 +259,8 @@ error messages, the HTTP API, and the submission to a local fake WES),
 `tests/test_sheets.py` sample sheets (the rows to the file and the
 attachment), `tests/js/form.test.mjs` the logic of the form (controls,
 hidden inputs, tables, values from the controls),
-`tests/js/outputs.test.mjs` the viewers of the outputs, and `tests/js/tabs.test.mjs` and `tests/js/theme.test.mjs` the tabs and the
+`tests/js/outputs.test.mjs` the viewers of the outputs, and
+`tests/js/tabs.test.mjs` and `tests/js/theme.test.mjs` the tabs and the
 colour scheme of the page; see
 [Development](../development.md#javascript-tests-nodejs).
 
@@ -322,7 +323,7 @@ by sample, has one entry per file, with the viewer of `items` or
   shown as text.
 - **Downloads** go through the host as attachments, never as a direct link.
   Control characters and characters that change the direction of text are
-  replaced in the names that the page shows.
+  replaced in the names of files and samples that the page shows.
 - **A frame with a URL, not `srcdoc`:** a document in `srcdoc` inherits the
   policy of the page (`default-src 'self'`), which blocks the inline styles
   and `data:` images of a report. With the file URL, the report has its own,
@@ -361,8 +362,14 @@ What the proof of concept leaves out, on purpose:
 - **Simple viewers:** at most 20 values per output and the limits of the
   table in [Mock outputs](#mock-outputs); a table can't be sorted or
   searched; a frame has a fixed height; there is no viewer for text files;
-  directories and values that aren't files show as text; and hints behind
-  `allOf`, `anyOf` or `oneOf` aren't followed (such files are downloads).
+  directories and values that aren't files show as text, cut at 1000
+  characters; and hints behind `allOf`, `anyOf` or `oneOf` aren't followed
+  (such files are downloads). Links in a report don't work: the frame can't
+  open other sites, and shows an error page of the browser until you reload.
+- **No check of the mock outputs:** neither the host nor the page validates
+  the object against `outputs`, so an edited one that doesn't conform shows
+  without the warning that [the normalised outputs
+  object](../specification/outputs.md#the-normalised-outputs-object) asks for.
 - **No checks of the workflow block of the default schema** (step 2 of
   the guide): only schemas picked in a TRS are checked. The
   engine binding comes from `x-ga4gh-workflow` only: a schema without a

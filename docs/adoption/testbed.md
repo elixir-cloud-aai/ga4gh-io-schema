@@ -265,7 +265,8 @@ the walkthrough over the host's HTTP API and in a browser (Chromium,
 driven by Playwright): the list of workflows, the IO schema, the error
 message for a mapping quality of 61 and the run request above. It also
 gets the run request of each seeded workflow from its example values and the
-mock outputs, looks at them in the Outputs tab, and edits a schema and a mock file of the checkout while the stack runs, as in [Play
+mock outputs, looks at them in the Outputs tab, and edits a schema and mock
+files of the checkout while the stack runs, as in [Play
 around](#play-around). To run it locally, see [Test
 it](prototype.md#test-it).
 

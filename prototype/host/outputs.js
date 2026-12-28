@@ -46,11 +46,13 @@ const TYPES = {
  *
  * @param {*} schema The schema of the value, with references resolved.
  * @returns {string} The viewer of a file (`table`, `html` or `image`),
- *   `download` for a file without one that is known here, or `none` for
- *   anything but a file.
+ *   `download` for a file without one that is known here, `directory`, or
+ *   `none` for anything else.
  */
 export function viewerOf(schema) {
-  if (schema?.["x-ga4gh-file"]?.kind !== "file") return "none";
+  const kind = schema?.["x-ga4gh-file"]?.kind;
+  if (kind === "directory") return "directory";
+  if (kind !== "file") return "none";
   return VIEWERS.get(schema["x-ga4gh-ui-widget"]) ?? "download";
 }
 
@@ -58,7 +60,7 @@ export function viewerOf(schema) {
  * Replace the characters of a name that would hide what it is: controls, and
  * those that change the direction of the text (`gpj.exe` for `exe.jpg`).
  *
- * @param {string} name The name of a file.
+ * @param {string} name The name of a file or a sample.
  * @returns {string} The name, with U+FFFD for these characters.
  */
 export function visibleName(name) {
@@ -126,10 +128,14 @@ export function outputsOf(root, outputs) {
  * @param {Array<string>} [path] Where the value is in the output.
  * @returns {Array<{label: string, value: *, viewer: string}>} Each value with
  *   its place in the output (`S1 / 2`, empty for the output itself) and its
- *   viewer (see `viewerOf`).
+ *   viewer (see `viewerOf`); `empty` for a list or an object without values.
  */
 export function entriesOf(root, schema, value, path = []) {
   const shape = resolve(root, schema);
+  const label = visibleName(path.join(" / "));
+  if (value !== null && typeof value === "object" && Object.keys(value).length === 0) {
+    return [{ label, value, viewer: "empty" }];
+  }
   if (Array.isArray(value)) {
     return value.flatMap((item, index) =>
       entriesOf(root, shape?.prefixItems?.[index] ?? shape?.items, item, [...path, String(index + 1)]),
@@ -144,7 +150,7 @@ export function entriesOf(root, schema, value, path = []) {
       ]),
     );
   }
-  return [{ label: path.join(" / "), value, viewer: viewerOf(shape) }];
+  return [{ label, value, viewer: viewerOf(shape) }];
 }
 
 /**
