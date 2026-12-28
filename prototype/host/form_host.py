@@ -50,7 +50,12 @@ from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 from sheets import MEDIA_TYPES, Attachment, SheetError, write_sheet
 
-from ga4gh_io_schema.patterns import PatternError, ValuesValidator, search
+from ga4gh_io_schema.patterns import (
+    PatternError,
+    ValuesValidator,
+    schema_faults,
+    search,
+)
 from ga4gh_io_schema.trs import find_primary_descriptor_path, find_schema_file
 from ga4gh_io_schema.validator import validate_schema
 from ga4gh_io_schema.wes import (
@@ -402,7 +407,7 @@ def check_values(
     """
     try:
         errors = validation_errors(schema, values)
-    except (Unresolvable, PatternError) as exc:
+    except (Unresolvable, PatternError, TranslationError) as exc:
         return None, [_schema_failure(exc)]
     if errors:
         return None, errors
@@ -440,7 +445,7 @@ def build_request(
     allowed = tuple(allowed_schemes)
     try:
         values, attachments, errors = attach_sheets(schema, values, allowed)
-    except (Unresolvable, PatternError) as exc:
+    except (Unresolvable, PatternError, TranslationError) as exc:
         return None, [], [_schema_failure(exc)]
     request, others = check_values(schema, values, allowed, url)
     errors = errors + others
@@ -451,7 +456,8 @@ def _schema_failure(exc: Exception) -> dict[str, str]:
     """Describe a schema that values can't be validated against.
 
     Args:
-        exc: An ``Unresolvable`` reference or a ``PatternError``.
+        exc: An ``Unresolvable`` reference, a ``PatternError``, or the
+            ``TranslationError`` for another fault of the schema.
 
     Returns:
         The error of the request as a whole.
@@ -487,6 +493,8 @@ def attach_sheets(
         referencing.exceptions.Unresolvable: If a reference of the schema
             can't be resolved from the schema itself.
         PatternError: If a pattern isn't a valid regular expression.
+        TranslationError: If another fault of the schema prevents the check
+            of the rows.
     """
     _, registry, inputs = _inputs(schema)
     allowed = [scheme.lower() for scheme in allowed_schemes]
@@ -664,6 +672,9 @@ def _row_errors(
 
     Returns:
         The location (row, column) and the message of each failure.
+
+    Raises:
+        TranslationError: If a fault of the schema prevents the check.
     """
     validator = ValuesValidator(
         True, registry=registry, format_checker=Draft202012Validator.FORMAT_CHECKER
@@ -671,8 +682,12 @@ def _row_errors(
     columns = _descend(hint[1], hint[0]["items"])[0]["properties"]
     # Without duplicates, in order
     errors: dict[tuple[tuple[str | int, ...], str], None] = {}
-    failures = validator.descend(rows, hint[0], resolver=hint[1])
-    for error in sorted(failures, key=lambda e: list(e.path)):
+    with schema_faults(TranslationError):
+        failures = sorted(
+            validator.descend(rows, hint[0], resolver=hint[1]),
+            key=lambda e: list(e.path),
+        )
+    for error in failures:
         path = tuple(error.path)
         message = error_message(hint, path)
         located = [(path, message or error.message)]
@@ -944,6 +959,7 @@ def validation_errors(schema: dict[str, Any], values: Any) -> list[dict[str, str
     Raises:
         referencing.exceptions.Unresolvable: If a reference of the schema
             can't be resolved from the schema itself.
+        TranslationError: If another fault of the schema prevents the check.
     """
     uri, registry, inputs = _inputs(schema)
     validator = ValuesValidator(
@@ -951,8 +967,10 @@ def validation_errors(schema: dict[str, Any], values: Any) -> list[dict[str, str
         registry=registry,
         format_checker=Draft202012Validator.FORMAT_CHECKER,
     )
+    with schema_faults(TranslationError):
+        failures = sorted(validator.iter_errors(values), key=lambda e: list(e.path))
     errors: list[dict[str, str]] = []
-    for error in sorted(validator.iter_errors(values), key=lambda e: list(e.path)):
+    for error in failures:
         path = list(error.absolute_path)
         message = error_message(inputs, path) or error.message
         entry = _entry(path, message)
@@ -1052,10 +1070,15 @@ def _applicable(
 
     Returns:
         The schemas, outermost first.
+
+    Raises:
+        TranslationError: If a fault of the schema prevents a check of the
+            value.
     """
 
     def valid(subschema: Any, resolver: Any) -> bool:
-        return not any(validator.descend(value, subschema, resolver=resolver))
+        with schema_faults(TranslationError):
+            return not any(validator.descend(value, subschema, resolver=resolver))
 
     found: list[Scope] = []
     seen: set[int] = set()

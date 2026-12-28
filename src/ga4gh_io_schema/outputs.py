@@ -26,7 +26,7 @@ from referencing import Registry, Resource
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 
-from ga4gh_io_schema.patterns import ValuesValidator
+from ga4gh_io_schema.patterns import ValuesValidator, schema_faults
 from ga4gh_io_schema.references import DOCUMENT_URI
 from ga4gh_io_schema.validator import validate_schema
 
@@ -481,10 +481,16 @@ def _registry(schema: dict[str, Any]) -> tuple[str, Registry]:
     Returns:
         The base URI of the schema (its ``$id``, or a URN if it has none),
         and a registry with the schema and its embedded resources.
+
+    Raises:
+        NormalisationError: If a nested schema is malformed.
     """
     base = schema.get("$id", DOCUMENT_URI)
     resource = Resource.from_contents(schema, default_specification=DRAFT202012)
-    return base, Registry().with_resource(base, resource).crawl()
+    registry: Registry = Registry().with_resource(base, resource)
+    # Looks into every nested schema, also into malformed ones
+    with schema_faults(NormalisationError):
+        return base, registry.crawl()
 
 
 def _resolver(schema: dict[str, Any]) -> "Resolver[Any]":
@@ -1091,6 +1097,10 @@ def _validate(schema: dict[str, Any], state: str, result: NormalisedOutputs) -> 
         schema: The IO schema.
         state: The state of the run.
         result: The result to validate and update.
+
+    Raises:
+        NormalisationError: If the schema has a reference that can't be
+            resolved locally, or another fault that prevents the validation.
     """
     base, registry = _registry(schema)
     pointer = "#/properties/outputs"
@@ -1111,9 +1121,11 @@ def _validate(schema: dict[str, Any], state: str, result: NormalisedOutputs) -> 
         format_checker=jsonschema.Draft202012Validator.FORMAT_CHECKER,
     )
     try:
-        errors = sorted(
-            validator.iter_errors(result.outputs), key=lambda e: list(map(str, e.path))
-        )
+        with schema_faults(NormalisationError):
+            errors = sorted(
+                validator.iter_errors(result.outputs),
+                key=lambda e: list(map(str, e.path)),
+            )
     except Unresolvable as exc:
         raise NormalisationError(
             f"The IO schema references '{exc.ref}', which can't be resolved locally."

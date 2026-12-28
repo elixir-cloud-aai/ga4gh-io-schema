@@ -16,16 +16,22 @@ what a value matches; :func:`is_pattern` checks the ``regex`` format.
 
 The keywords that match names follow jsonschema (4.26) and keep its error
 messages; ``tests/test_patterns.py`` compares them with jsonschema's.
+
+:func:`schema_faults` goes around each use of :data:`ValuesValidator` with an
+IO schema: jsonschema raises whatever it meets (e.g., ``TypeError``) if a part
+of the schema that ``validate_schema`` can't check isn't a valid schema.
 """
 
 from __future__ import annotations
 
 import functools
 from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 import jsonschema
 import regress
+from referencing.exceptions import Unresolvable
 
 if TYPE_CHECKING:  # pragma: no cover - for type checkers only
     # The type of the validators that jsonschema creates, with `descend`,
@@ -34,11 +40,42 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers only
     # rename it.
     from jsonschema.validators import _Validator as _DescendingValidator
 
-__all__ = ["PatternError", "ValuesValidator", "is_pattern", "search"]
+__all__ = ["PatternError", "ValuesValidator", "is_pattern", "schema_faults", "search"]
 
 
 class PatternError(ValueError):
     """A schema has a pattern that isn't a valid ECMA-262 regular expression."""
+
+
+@contextmanager
+def schema_faults(error: type[Exception]) -> Iterator[None]:
+    """Blame the schema for unexpected exceptions while values are checked.
+
+    Only for the check itself: anything else in the block would be taken for
+    a fault of the schema, too.
+
+    Args:
+        error: The exception that callers expect for such a schema; made from
+            the message only.
+
+    Yields:
+        Nothing; the check runs inside.
+
+    Raises:
+        error: If the check raises any other exception than those that callers
+            handle: this one, ``RecursionError``, ``Unresolvable`` and
+            :class:`PatternError`, which pass. The message names the type of
+            the exception only, as its text may quote the value.
+    """
+    try:
+        yield
+    except (error, RecursionError, Unresolvable, PatternError):
+        raise
+    except Exception as exc:
+        raise error(
+            "The values can't be checked: a part of the schema isn't a valid "
+            f"schema ({type(exc).__name__})."
+        ) from exc
 
 
 @functools.lru_cache(maxsize=1024)

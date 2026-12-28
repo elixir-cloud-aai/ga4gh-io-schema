@@ -32,7 +32,7 @@ from referencing import Registry
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 
-from ga4gh_io_schema.patterns import ValuesValidator, search
+from ga4gh_io_schema.patterns import ValuesValidator, schema_faults, search
 from ga4gh_io_schema.references import DOCUMENT_URI
 from ga4gh_io_schema.validator import (
     _format_checker,
@@ -1011,10 +1011,12 @@ class _Translator:
 
         Raises:
             TranslationError: If the values aren't valid, with the schema's
-                ``x-ga4gh-error-message`` where it has one.
+                ``x-ga4gh-error-message`` where it has one; or if the schema
+                has a fault that prevents the check.
         """
         validator = self._validator(scope)
-        error = jsonschema.exceptions.best_match(validator.iter_errors(values))
+        with schema_faults(TranslationError):
+            error = jsonschema.exceptions.best_match(validator.iter_errors(values))
         if error is None:
             return
         if self.server:
@@ -1158,13 +1160,19 @@ class _Translator:
 
         Returns:
             Whether the value is valid against the subschema.
+
+        Raises:
+            TranslationError: If the subschema has a fault that prevents the
+                check. :meth:`_validate` doesn't find all of them: it stops
+                at the first branch of ``anyOf`` that accepts the value.
         """
         known = _VALIDITY.get()
         key = _validity_key(schema, scope.resolver, value)
         if known is not None and key in known:
             return known[key]
-        errors = self._validator(scope).descend(value, schema)
-        return next(errors, None) is None
+        with schema_faults(TranslationError):
+            errors = self._validator(scope).descend(value, schema)
+            return next(errors, None) is None
 
     def _expand(self, scopes: Iterable[_Scope], value: Any) -> list[_Scope]:
         """Collect the subschemas that apply to a value at one location.

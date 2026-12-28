@@ -127,6 +127,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A fault of an IO schema that shows only when values are checked, for example
+  in a nested schema with the `$schema` of an older draft, gives an error that
+  blames the schema: a `TranslationError` from `build_run_request()`, a
+  `WorkflowParamsError` from `from_workflow_params()`, a `NormalisationError`
+  from `normalise_outputs()`, an error of the request in the host of the form,
+  and exit status 1 of the commands. Before, whatever the check raised came
+  out (e.g., a `TypeError`), and the host closed the connection. Other errors
+  stay as they are. (#192)
 - The reference output normaliser converts values behind `allOf` if exactly
   one of its branches gives them a shape, for example a file reference in
   `$defs` with a `title` next to `allOf`. Before, a local path was kept, and

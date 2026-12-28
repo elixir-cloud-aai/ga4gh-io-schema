@@ -105,6 +105,17 @@ of [Validator](../specification/conformance.md#validator) allows a validator
 to refuse them, as an exception to accepting every document that the
 meta-schema accepts.
 
+A few faults show only when values are checked, for example in a nested
+schema with the `$schema` of an older draft, whose keywords the validator
+doesn't check by the rules of that draft. `validate` accepts such a schema;
+[`wes-params`](wes-params.md), [`wes-validate`](wes-validate.md) and
+[`outputs`](outputs.md) then report an error that blames the schema, with the
+type of the exception behind it in parentheses:
+
+```text
+Validation Error: The values can't be checked: a part of the schema isn't a valid schema (TypeError).
+```
+
 ## Patterns of values
 
 Input and output values are matched with ECMA-262 semantics, as JavaScript
