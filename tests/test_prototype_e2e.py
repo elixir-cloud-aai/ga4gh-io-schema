@@ -409,6 +409,32 @@ def test_seeded_workflows_give_run_requests() -> None:
         assert request["workflow_params"] == expected["workflow_params"]
 
 
+def test_mock_outputs_come_from_the_checkout() -> None:
+    """Test that the host serves the mock outputs, read on each request.
+
+    The test edits a file of the checkout and restores it, as
+    :func:`test_edited_schema_shows_without_a_restart` does.
+    """
+    directory = WORKFLOWS / "report-snakemake"
+    schema = SEEDED[directory]
+    status, body = call(f"/api/outputs{pick(schema)}")
+    assert status == 200
+    assert body["outputs"] == schema["properties"]["outputs"]
+    files = body["mock_outputs"]
+    assert files.keys() == {"report", "summary", "plot", "log"}
+    # Same origin as the page
+    assert all(url.startswith(f"{HOST}/") for url in files.values())
+    path = directory / "mock-outputs" / "results" / "summary.csv"
+    original = path.read_bytes()
+    summary = files["summary"].removeprefix(HOST)
+    assert call(summary) == (200, original.decode("utf-8"))
+    try:
+        path.write_text("word,count\nedited,1\n", "utf-8")
+        assert call(summary) == (200, "word,count\nedited,1\n")
+    finally:
+        path.write_bytes(original)
+
+
 #: The seeded workflow with a sample sheet.
 SHEET = SEEDED[WORKFLOWS / "samplesheet-nextflow"]
 #: The message of the sheet's schema for a wrong sample name.

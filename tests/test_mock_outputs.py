@@ -1,0 +1,398 @@
+# SPDX-FileCopyrightText: 2026 ELIXIR On-Cloud <cloud-service@elixir-europe.org>
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Tests of the mock outputs that the host of the form serves.
+
+They cover ``prototype/host/mock_outputs.py`` over HTTP: the normalised
+outputs object with the URLs of the host, the files that it lists with their
+headers, and that no other file is served.
+"""
+
+import contextlib
+import http.client
+import json
+import shutil
+import urllib.parse
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import form_host
+import mock_outputs
+import pytest
+import test_form_host
+
+from ga4gh_io_schema.outputs import normalise_outputs
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / "examples" / "workflows" / "report-snakemake"
+SCHEMA = json.loads((WORKFLOW / "ga4gh-io.schema.json").read_text(encoding="utf-8"))
+#: The query that names the workflow.
+IDS = {"tool": "io-schema-report", "version": "1.1.0", "type": "SMK"}
+API = "/api/outputs"
+FILE = "/api/outputs/file"
+#: The listed files, by output, with their media types.
+FILES = {
+    "report": ("results/report.html", "text/html; charset=utf-8"),
+    "summary": ("results/summary.csv", "text/csv; charset=utf-8"),
+    "plot": ("results/plot.png", "image/png"),
+    "log": ("results/log.txt", "text/plain; charset=utf-8"),
+}
+
+
+@pytest.fixture
+def workflow(tmp_path: Path) -> Path:
+    """Copy the seeded workflow with mock outputs, to edit it.
+
+    Args:
+        tmp_path: A temporary directory.
+
+    Returns:
+        The copy, in a directory of workflows.
+    """
+    copy = tmp_path / "workflows" / WORKFLOW.name
+    shutil.copytree(WORKFLOW, copy)
+    return copy
+
+
+@contextlib.contextmanager
+def serve(root: Path | None, schema: dict[str, Any] | None = SCHEMA) -> Iterator[int]:
+    """Run a host on a free port.
+
+    Args:
+        root: The directory of workflows with mock outputs, if any.
+        schema: The default IO schema, if any.
+
+    Yields:
+        The port.
+    """
+    with test_form_host.serve(schema, mock_outputs_dir=root) as url:
+        yield int(url.rsplit(":", 1)[1])
+
+
+def ask(
+    port: int, path: str, method: str = "GET", **headers: str
+) -> tuple[int, http.client.HTTPMessage, bytes]:
+    """Send a request to the host, with the path as it is.
+
+    Args:
+        port: The port of the host.
+        path: The path and query.
+        method: The HTTP method.
+        **headers: Further headers.
+
+    Returns:
+        The status, the headers and the body of the response.
+    """
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    with contextlib.closing(connection):
+        connection.request(method, path, headers=headers)
+        response = connection.getresponse()
+        return response.status, response.headers, response.read()
+
+
+def file_path(path: str, **query: str) -> str:
+    """Build the path and query of a file on the host.
+
+    Args:
+        path: The path of the file in the output directory.
+        **query: Further or other members of the query.
+
+    Returns:
+        The path and query.
+    """
+    return f"{FILE}?{urllib.parse.urlencode({**IDS, 'path': path, **query})}"
+
+
+def list_files(workflow: Path, *uris: Any) -> None:
+    """Write a normalised outputs object that lists files.
+
+    Args:
+        workflow: The directory of the workflow.
+        *uris: The values of its output ``files``.
+    """
+    text = json.dumps({"files": uris})
+    (workflow / "mock-outputs.json").write_text(text, encoding="utf-8")
+
+
+def test_object_has_the_urls_of_the_host() -> None:
+    """Test that the object names each file at the origin of the page."""
+    with serve(WORKFLOW.parent) as port:
+        status, _, body = ask(port, API)
+        assert status == 200
+        answer = json.loads(body)
+        assert answer["outputs"] == SCHEMA["properties"]["outputs"]
+        assert answer["mock_outputs"].keys() == FILES.keys()
+        for name, url in answer["mock_outputs"].items():
+            origin = f"http://127.0.0.1:{port}"
+            assert url.startswith(f"{origin}{FILE}?"), name
+            path, media_type = FILES[name]
+            status, headers, body = ask(port, url.removeprefix(origin))
+            assert status == 200
+            assert headers["Content-Type"] == media_type
+            assert body == (WORKFLOW / "mock-outputs" / path).read_bytes()
+
+
+@pytest.mark.parametrize(("path", "media_type"), FILES.values())
+def test_files_cannot_run_in_the_origin_of_the_page(path: str, media_type: str) -> None:
+    """Test the headers of a file, whatever its type.
+
+    Args:
+        path: The path of the file.
+        media_type: Its media type.
+    """
+    with serve(WORKFLOW.parent) as port:
+        _, headers, _ = ask(port, file_path(path))
+        assert headers["Content-Type"] == media_type
+        assert headers["X-Content-Type-Options"] == "nosniff"
+        assert headers.get_all("Content-Security-Policy") == [
+            "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'"
+        ]
+        assert "Content-Disposition" not in headers
+        _, headers, _ = ask(port, file_path(path, download="1"))
+        name = path.removeprefix("results/")
+        assert headers["Content-Disposition"] == f"attachment; filename*=UTF-8''{name}"
+        assert headers["Content-Security-Policy"].startswith("sandbox;")
+        # The policy of the page stays as it is, also for HEAD
+        for method in ("GET", "HEAD"):
+            _, headers, body = ask(port, "/", method)
+            assert headers["Content-Security-Policy"] == "default-src 'self'"
+            assert bool(body) == (method == "GET")
+
+
+def test_only_get_and_head() -> None:
+    """Test that HEAD gives the headers of GET, and other methods nothing."""
+    path = file_path("results/report.html")
+    with serve(WORKFLOW.parent) as port:
+        _, got, content = ask(port, path)
+        status, headers, body = ask(port, path, "HEAD")
+        assert (status, body) == (200, b"")
+        assert headers["Content-Length"] == str(len(content))
+        for name in ("Content-Type", "Content-Security-Policy"):
+            assert headers[name] == got[name]
+        assert ask(port, path, "POST")[0] == 404
+        for method in ("PUT", "DELETE", "OPTIONS"):
+            assert ask(port, path, method)[0] == 501
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "",
+        ".",
+        "results",
+        "results/",
+        "results/unlisted.txt",
+        "../ga4gh-io.schema.json",
+        "../mock-outputs.json",
+        "results/../../Snakefile",
+        "results/../results/log.txt",
+        "results//log.txt",
+        "/etc/passwd",
+        "results/log.txt\x00",
+        "results%2Flog.txt",
+        "..\\Snakefile",
+    ],
+)
+def test_unlisted_paths_are_refused(workflow: Path, path: str) -> None:
+    """Test that a path that the object doesn't list is not found.
+
+    Args:
+        workflow: The workflow, with a file that isn't listed.
+        path: The path.
+    """
+    (workflow / "mock-outputs" / "results" / "unlisted.txt").write_text("x", "utf-8")
+    with serve(workflow.parent) as port:
+        assert ask(port, file_path(path))[0] == 404
+        # Listed files are served, so the workflow is found
+        assert ask(port, file_path("results/log.txt"))[0] == 200
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        "",
+        "../Snakefile",
+        "%2E%2E/Snakefile",
+        "results/%2e%2e/%2e%2e/Snakefile",
+        "..%2FSnakefile",
+        "..%5CSnakefile",
+        "/etc/passwd",
+        "results/./log.txt",
+        "results/log.txt?x=1",
+        "results/log.txt#x",
+        "results/log%0A.txt",
+        "results/%FF",
+        "results/100%.txt",
+        "c:/log.txt",
+    ],
+)
+def test_listed_paths_are_checked(workflow: Path, rest: str) -> None:
+    """Test that an object that lists an unsafe path is an error.
+
+    Args:
+        workflow: The workflow.
+        rest: What follows the output directory in the listed URI.
+    """
+    uri = mock_outputs.BASE_URI + rest
+    # The reference normaliser skips the same URIs in a listing
+    result = normalise_outputs(
+        SCHEMA,
+        {"state": "COMPLETE", "outputs": {}},
+        files=[uri],
+        output_dir=mock_outputs.BASE_URI,
+    )
+    assert len(result.skipped_files) == 1
+    list_files(workflow, uri)
+    with serve(workflow.parent) as port:
+        paths = (API, file_path(rest), file_path("../Snakefile"))
+        for path in paths:
+            status, _, body = ask(port, path)
+            assert status == 500
+            (error,) = json.loads(body)["errors"]
+            assert error["message"].startswith("Can't read the mock outputs: ")
+
+
+def test_listed_names_are_encoded(workflow: Path) -> None:
+    """Test a listed name with special characters, and other values."""
+    name = "50% ä&b.dat"
+    (workflow / "mock-outputs" / name).write_bytes(b"\x00\x01")
+    uri = mock_outputs.BASE_URI + urllib.parse.quote(name)
+    list_files(workflow, uri, 7, "https://example.org/other")
+    with serve(workflow.parent) as port:
+        url, *others = json.loads(ask(port, API)[2])["mock_outputs"]["files"]
+        assert others == [7, "https://example.org/other"]
+        path = url.removeprefix(f"http://127.0.0.1:{port}")
+        status, headers, body = ask(port, f"{path}&download=1")
+    assert (status, body) == (200, b"\x00\x01")
+    assert headers["Content-Type"] == "application/octet-stream"
+    assert headers["Content-Disposition"] == (
+        "attachment; filename*=UTF-8''50%25%20%C3%A4%26b.dat"
+    )
+
+
+@pytest.mark.parametrize("linked", ["file", "directory", "files", "object", "workflow"])
+def test_links_are_not_followed(workflow: Path, tmp_path: Path, linked: str) -> None:
+    """Test that a link out of the directory of workflows leads nowhere.
+
+    Args:
+        workflow: The workflow.
+        tmp_path: The directory above that of the workflows.
+        linked: What is replaced with a link to its copy outside.
+    """
+    path = {
+        "file": workflow / "mock-outputs" / "results" / "log.txt",
+        "directory": workflow / "mock-outputs" / "results",
+        "files": workflow / "mock-outputs",
+        "object": workflow / "mock-outputs.json",
+        "workflow": workflow,
+    }[linked]
+    outside = tmp_path / "outside"
+    path.rename(outside)
+    path.symlink_to(outside)
+    with serve(workflow.parent) as port:
+        assert ask(port, file_path("results/log.txt"))[0] == 404
+
+
+def test_links_to_themselves_lead_nowhere(workflow: Path) -> None:
+    """Test a loop: resolving one is a ``RuntimeError`` before Python 3.13."""
+    broken = workflow.parent / "a-broken-one"
+    broken.mkdir()
+    (broken / "ga4gh-io.schema.json").symlink_to("ga4gh-io.schema.json")
+    log = workflow / "mock-outputs" / "results" / "log.txt"
+    log.unlink()
+    log.symlink_to(log.name)
+    with serve(workflow.parent) as port:
+        assert ask(port, file_path("results/summary.csv"))[0] == 200
+        assert ask(port, file_path("results/log.txt"))[0] == 404
+
+
+def test_directory_of_workflows_may_be_a_link(workflow: Path, tmp_path: Path) -> None:
+    """Test that a checkout behind a link works."""
+    link = tmp_path / "link"
+    link.symlink_to(workflow.parent)
+    with serve(link) as port:
+        assert ask(port, file_path("results/log.txt"))[0] == 200
+
+
+def test_missing_and_special_files_are_not_found(workflow: Path) -> None:
+    """Test a listed file that is missing, and one that is a directory."""
+    list_files(
+        workflow, mock_outputs.BASE_URI + "gone", mock_outputs.BASE_URI + "results"
+    )
+    with serve(workflow.parent) as port:
+        assert ask(port, file_path("gone"))[0] == 404
+        assert ask(port, file_path("results"))[0] == 404
+
+
+def test_edits_show_without_a_restart(workflow: Path) -> None:
+    """Test that the object and the files are read on each request."""
+    with serve(workflow.parent) as port:
+        (workflow / "mock-outputs" / "results" / "log.txt").write_text("new", "utf-8")
+        assert ask(port, file_path("results/log.txt"))[2] == b"new"
+        list_files(workflow)
+        assert json.loads(ask(port, API)[2])["mock_outputs"] == {"files": []}
+        assert ask(port, file_path("results/log.txt"))[0] == 404
+        (workflow / "mock-outputs.json").write_text("{", "utf-8")
+        assert ask(port, API)[0] == 500
+
+
+def test_workflows_without_mock_outputs(workflow: Path) -> None:
+    """Test a host without the option, and workflows without an object."""
+    nothing = {"outputs": SCHEMA["properties"]["outputs"], "mock_outputs": None}
+    with serve(None) as port:
+        assert json.loads(ask(port, API)[2]) == nothing
+        assert ask(port, file_path("results/log.txt"))[0] == 404
+    # Files and broken workflows next to it are left out
+    (workflow.parent / "a-file").write_text("x", "utf-8")
+    (workflow.parent / "broken").mkdir()
+    (workflow.parent / "broken" / "ga4gh-io.schema.json").write_text("{", "utf-8")
+    with serve(workflow.parent) as port:
+        assert ask(port, file_path("results/log.txt", tool="other"))[0] == 404
+        assert ask(port, f"{FILE}?path=results/log.txt")[0] == 404
+        (workflow / "mock-outputs.json").unlink()
+        assert json.loads(ask(port, API)[2]) == nothing
+    unnamed = {k: v for k, v in SCHEMA.items() if k != "x-ga4gh-workflow"}
+    with serve(workflow.parent, unnamed) as port:
+        assert json.loads(ask(port, API)[2])["mock_outputs"] is None
+
+
+def test_no_pick_without_a_default_schema() -> None:
+    """Test that a request that picks no workflow gets the error of the schema."""
+    with serve(WORKFLOW.parent, None) as port:
+        assert ask(port, API)[0] == 404
+
+
+def test_main_takes_the_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test that ``main`` passes the option to the host, which has no default.
+
+    Args:
+        monkeypatch: Pytest's monkeypatch fixture.
+    """
+    directories: list[Path | None] = []
+
+    def interrupt(self: form_host.FormHost) -> None:
+        directories.append(self.mock_outputs_dir)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(form_host.FormHost, "serve_forever", interrupt)
+    argv = ["--port", "0", "--trs-url", "http://trs/ga4gh/trs/v2"]
+    assert form_host.main(argv) == 0
+    assert form_host.main([*argv, "--mock-outputs-dir", "some/workflows"]) == 0
+    assert directories == [None, Path("some/workflows")]
+
+
+def test_ids_of_a_schema() -> None:
+    """Test that ids that are missing or not text give no workflow."""
+    assert mock_outputs.workflow_key(SCHEMA) == tuple(IDS.values())
+    assert mock_outputs.workflow_key([]) is None
+    assert mock_outputs.workflow_key({"x-ga4gh-workflow": {"trs_tool_id": 1}}) is None
+
+
+def test_foreign_pages_are_refused() -> None:
+    """Test that the API of the outputs has the origin check of the others."""
+    with serve(WORKFLOW.parent) as port:
+        for path in (API, file_path("results/log.txt")):
+            assert ask(port, path, Host="evil.example")[0] == 403
+            assert ask(port, path, Origin="https://evil.example")[0] == 403

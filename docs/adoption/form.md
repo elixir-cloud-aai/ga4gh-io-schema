@@ -89,6 +89,9 @@ Options:
   TRS tool version; the host refuses to start otherwise. Workflows picked
   in the TRS always have a TRS `workflow_url`. An empty `--wes-url` is the
   same as none.
+- `--mock-outputs-dir DIR`: a directory whose subdirectories are workflows
+  (for example, `examples/workflows`); the host serves the [mock
+  outputs](#mock-outputs) that they have. Without it, no workflow has any.
 - `--host` and `--port`: the address to bind; the default is
   `127.0.0.1:8000`.
 
@@ -140,6 +143,7 @@ or an unverified checksum for the state and the primary descriptor.
 | --- | --- |
 | `form_host.py` | The host: Python standard library and this package. Serves the page and the schema, validates the values, builds the run request and, if configured, submits it. |
 | `sheets.py` | Writes the rows of a sample sheet to a CSV or TSV file, by the rules of [Writing tabular files](../specification/keywords.md#writing-tabular-files). |
+| `mock_outputs.py` | Finds and reads the [mock outputs](#mock-outputs) of the seeded workflows. |
 | `form.js` | The logic of the form, without the DOM: the control of each input, hidden inputs, and how the text of a control becomes a value. |
 | `io-schema-form.js` | `<io-schema-form>`, a plain web component that renders the fields of `form.js` and emits the values. |
 | `index.html`, `app.js`, `form.css` | The page: fetches the schema, renders the form, sends the values to the host and shows the run request with its attachments, the run, or the errors. `form.css` is plain CSS with no external fonts or files, so the page works offline; each colour has a light and a dark value. |
@@ -249,12 +253,49 @@ The host's API, for the page:
 
 `tests/test_form_host.py` tests the host (values to the run request, the
 error messages, the HTTP API, and the submission to a local fake WES),
+`tests/test_mock_outputs.py` the mock outputs,
 `tests/test_sheets.py` sample sheets (the rows to the file and the
 attachment), `tests/js/form.test.mjs` the logic of the form (controls,
 hidden inputs, tables, values from the controls), and
 `tests/js/tabs.test.mjs` and `tests/js/theme.test.mjs` the tabs and the
 colour scheme of the page; see
 [Development](../development.md#javascript-tests-nodejs).
+
+### Mock outputs
+
+The host runs no workflow and reads no outputs of a WES. With
+`--mock-outputs-dir`, it serves outputs that stand in for those of a run (see
+[Mock outputs](testbed.md#mock-outputs) of the testbed). A workflow has them
+if its directory holds, next to the IO schema, the normalised outputs object
+of a made-up run (`mock-outputs.json`), whose URIs start with
+`https://mock-run.example.org/outputs/`, and the files (`mock-outputs/`):
+
+- `GET /api/outputs`, with the query that picks a workflow, as for
+  `/api/schema`: `{"outputs": {...}, "mock_outputs": {...}}`, the `outputs`
+  of the IO schema and the normalised outputs object, with the URLs of the
+  files on the host. `outputs` is `null` if the schema has none, and
+  `mock_outputs` if the workflow has none.
+- `GET /api/outputs/file?tool=...&version=...&type=...&path=...`: a file, by
+  the URL in the object. With `&download=1`, it comes as an attachment
+  (`Content-Disposition`), for outputs that a page offers for download.
+
+The host answers `HEAD` as `GET`, without the body, for these and all its
+other paths. The directory is found by the ids in `x-ga4gh-workflow`, and
+everything is read again on each request. The files are treated as untrusted,
+as [Rendering schemas and
+outputs](../security.md#rendering-schemas-and-outputs) says:
+
+- **Only listed files:** a file that the object doesn't list gets `404`, and
+  so does one behind a symbolic link. An object that lists an unsafe path
+  (for example, with a `..` segment, by the checks for [listed
+  paths](../specification/outputs.md#x-ga4gh-output-glob)) is an error
+  (`500`), and none of its files is served.
+- **No scripts in the origin of the page:** every file has
+  `X-Content-Type-Options: nosniff` and the policy `sandbox; default-src
+  'none'; img-src data:; style-src 'unsafe-inline'`, so that a report that
+  is opened on its own or in a frame runs no scripts and loads nothing. The
+  headers don't protect a page that reads a file and puts it into its own
+  document: it still has to escape text and sandbox HTML.
 
 ## Known limits
 

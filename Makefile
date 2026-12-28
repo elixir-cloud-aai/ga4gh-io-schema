@@ -11,9 +11,9 @@
 COMPOSE = docker compose -f prototype/compose.yaml
 DEMO_PORT ?= 8000
 DEMO_TRS_PORT ?= 8080
-# The stub runs as the user running make (as root through sudo: the user who
-# called sudo), so that it can read examples/ even if the checkout isn't
-# readable by others (e.g., cloned with umask 077)
+# The stub and the host run as the user running make (as root through sudo:
+# the user who called sudo), so that they can read examples/ even if the
+# checkout isn't readable by others (e.g., cloned with umask 077)
 MAKE_UID := $(shell id -u)
 MAKE_GID := $(shell id -g)
 DEMO_UID ?= $(if $(filter 0,$(MAKE_UID)),$(or $(SUDO_UID),0),$(MAKE_UID))
