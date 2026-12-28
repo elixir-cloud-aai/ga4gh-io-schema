@@ -672,7 +672,7 @@ requires-dist = [
     { name = "referencing", specifier = ">=0.31.0" },
     { name = "regress", specifier = ">=2024.11.1" },
     { name = "reuse", marker = "extra == 'dev'", specifier = ">=3.0.2" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.17.4" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.17.8" },
     { name = "types-jsonschema", marker = "extra == 'dev'", specifier = ">=4.26.0.20261006,<4.27" },
     { name = "types-pyyaml", marker = "extra == 'dev'", specifier = ">=6.0.12" },
     { name = "uv", marker = "extra == 'dev'", specifier = ">=0.13" },

@@ -47,7 +47,7 @@ updates:
     schedule:
       interval: monthly
     # A peer dependency of @hyperjump/json-schema, which requires `^1.6.0`
-    # (up to 1.18.2): 2.x can't be installed with it. Remove this entry
+    # (1.18.1 and 1.18.2): 2.x can't be installed with it. Remove this entry
     # once a release of @hyperjump/json-schema supports 2.x
     ignore:
       - dependency-name: "@hyperjump/browser"
