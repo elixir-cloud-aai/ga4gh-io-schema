@@ -68,6 +68,19 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   whole (for example, over 1 MiB of values). The package and the profile
   are unchanged. (#157)
 
+### Changed
+
+- `validate_schema`, and with it every subcommand that reads an IO schema
+  and the host of the form, rejects a schema with a reference (`$ref` or
+  `$dynamicRef`) to content of the document that isn't a valid schema
+  (e.g., a `default` of `{"type": "bogus"}`), and names the reference and
+  its location. Before, such a schema was accepted, and checking values
+  against it raised an unexpected exception (e.g., `UnknownType`), on which
+  the host closed the connection. References to valid schemas still work
+  wherever these are. The profile and its meta-schema are unchanged, so
+  this isn't a breaking change of the profile; a schema that is rejected
+  now could not be used to check values of the input concerned. (#183)
+
 ### Security
 
 - The `snakemake` extra requires PyYAML 6.0.5 or later. `convert snakemake`

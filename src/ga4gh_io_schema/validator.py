@@ -21,6 +21,7 @@ from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 
 from ga4gh_io_schema.patterns import is_pattern
+from ga4gh_io_schema.references import check_reference_targets
 
 #: Schemas shipped inside the installed package (see ``pyproject.toml``).
 _PACKAGE_SCHEMAS_DIR = Path(__file__).resolve().parent / "schemas"
@@ -121,6 +122,14 @@ def validate_schema(
     ``uri``) are enforced; ``regex`` is checked as an ECMA-262 regular
     expression in Unicode mode (with regress), not as a Python one.
 
+    The meta-schema checks the places of an IO schema that hold schemas.
+    References (``$ref`` and ``$dynamicRef``) may point to other places of
+    the document, e.g., the ``default`` of an input: without
+    ``meta_schema``, their targets, and what these refer to, must be valid
+    schemas too, by the same rules as every nested schema. A reference that
+    can't be resolved in the document isn't an error here, but where values
+    are validated.
+
     The validator of a meta-schema is set up once and reused by later calls:
     validators are cached by the content of the meta-schema and by the state
     of ``schema_dir`` (paths, sizes, times and inodes of its ``*.json``
@@ -137,7 +146,9 @@ def validate_schema(
         schema_dir: Optional directory to search for local schema references.
 
     Raises:
-        jsonschema.exceptions.ValidationError: If the schema violates the rules.
+        jsonschema.exceptions.ValidationError: If the schema violates the
+            rules, or if a reference points to content that isn't a valid
+            schema (then with the location of the reference).
         jsonschema.exceptions.SchemaError: If the meta-schema itself is malformed.
     """
     schemas_dir = get_schemas_dir()
@@ -162,6 +173,31 @@ def validate_schema(
             f"The meta-schema references '{exc.ref}', which can't be resolved "
             "locally: put it in the directory of the meta-schema."
         ) from exc
+    if meta_schema is None:
+        check_reference_targets(
+            target_schema,
+            # Set up only if a reference needs it
+            lambda target: _get_validator(
+                _nested_meta_schema(schemas_dir), schemas_dir, None
+            ).validate(target),
+        )
+
+
+def _nested_meta_schema(schemas_dir: Path) -> dict[str, Any]:
+    """Build the meta-schema of a schema nested in an IO schema.
+
+    Like the profile's rule for ``x-ga4gh-tabular-schema``, for a tree of
+    schemas that the Draft 2020-12 meta-schema doesn't reach.
+
+    Args:
+        schemas_dir: The directory that contains the profile's meta-schema.
+
+    Returns:
+        The meta-schema.
+    """
+    draft = "https://json-schema.org/draft/2020-12/schema"
+    node = _cached_profile(schemas_dir)["$defs"]["node"]["$id"]
+    return {"$schema": draft, "allOf": [{"$ref": draft}, {"$ref": node}]}
 
 
 def load_profile() -> dict[str, Any]:

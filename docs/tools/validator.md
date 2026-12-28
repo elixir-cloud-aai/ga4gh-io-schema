@@ -74,6 +74,33 @@ because the part after the colon isn't a port number; the meta-schema rejects
 `format` on them. Their values follow the rules of [File
 references](../specification/files.md#values).
 
+## Targets of references
+
+The meta-schema checks every place of an IO schema that holds a schema, but
+it can't follow references. A `$ref` or `$dynamicRef` may point to another
+place of the document, e.g., to the `default` of an input, whose content
+the meta-schema doesn't check as a schema. The validator checks it: the
+target must be a valid schema by the rules for nested schemas, and so must
+the targets of its own references. The error names the reference and what is
+wrong with its target:
+
+```text
+Validation Error: '$ref' points to '#/properties/inputs/properties/y/default', which isn't a valid schema: 'bogus' is not valid under any of the given schemas (at $.type of the target) (at $.properties.inputs.properties.x['$ref'])
+```
+
+- References to valid schemas are fine wherever these are; `$defs` is the
+  usual place.
+- A reference that can't be resolved in the document is no error of
+  `validate`. The subcommands and functions that check values against the
+  schema report it.
+- With another meta-schema (`--meta-schema`), targets aren't checked: only
+  the profile says which places hold schemas.
+
+Validators that only apply the meta-schema, such as those in [JavaScript
+validators](javascript.md), accept these schemas. The check goes beyond
+requirement 1 of [Validator](../specification/conformance.md#validator), by
+which a validator accepts every document that the meta-schema accepts.
+
 ## Patterns of values
 
 Input and output values are matched with ECMA-262 semantics, as JavaScript
@@ -101,6 +128,8 @@ subcommands that read a schema, before any value is matched.
 Reference of the Python API, generated from its docstrings.
 
 ::: ga4gh_io_schema.validator
+
+::: ga4gh_io_schema.references
 
 ::: ga4gh_io_schema.cli.base
 

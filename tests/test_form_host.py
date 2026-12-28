@@ -1443,6 +1443,47 @@ def test_host_reports_a_schema_that_doesnt_comply(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("target", "reason"),
+    [
+        ({"type": "bogus"}, "isn't a valid schema: 'bogus' is not valid"),
+        (5, "isn't a valid schema: 5 is not of type"),
+        ({"allOf": 5}, "isn't a valid schema: 5 is not of type"),
+        ({"minLength": "x"}, "isn't a valid schema: 'x' is not of type"),
+        (json.loads('{"not":' * 400 + "{}" + "}" * 400), "too deeply"),
+    ],
+)
+def test_host_reports_references_to_malformed_schemas(
+    tmp_path: Path, target: Any, reason: str
+) -> None:
+    """Test that the host answers, for the schema and for values (issue #183).
+
+    Args:
+        tmp_path: Directory of the workflow with the broken schema.
+        target: Default of an input, to which another input refers.
+        reason: Part of the message.
+    """
+    schema = copy.deepcopy(DEMO_SCHEMA)
+    inputs = schema["properties"]["inputs"]["properties"]
+    inputs["x"] = {"$ref": "#/properties/inputs/properties/y/default"}
+    inputs["y"] = {"type": "object", "default": target}
+    (tmp_path / "ga4gh-io.schema.json").write_text(json.dumps(schema), "utf-8")
+    demo_wdl = ROOT / "examples" / "demo" / "demo.wdl"
+    (tmp_path / "demo.wdl").write_bytes(demo_wdl.read_bytes())
+    with (
+        run_stub([trs_stub.load_workflow(tmp_path)]) as trs,
+        serve(None, trs_url=trs) as host,
+    ):
+        for path, body, method in (
+            ("schema", None, "GET"),
+            ("params", b'{"x": "v"}', "POST"),
+        ):
+            url = f"{host}/api/{path}?{DEMO_PICK}"
+            status, _, response = _request(url, body, method)
+            assert status == 502
+            assert reason in json.loads(response)["errors"][0]["message"]
+
+
 def test_host_reports_failures_of_the_trs(trs: str) -> None:
     """Test that a workflow that can't be loaded from TRS is a 502."""
     with serve(None, trs_url=trs) as host:
