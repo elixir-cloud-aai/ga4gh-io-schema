@@ -1407,17 +1407,36 @@ class FormHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.OK, body)
 
     def _mock_file(self) -> None:
-        """Serve a listed mock output file (see :func:`mock_outputs.find_file`)."""
+        """Serve a listed mock output file (see :func:`mock_outputs.find_file`).
+
+        With ``max_bytes`` in the query, a larger file gets 413. Such a file
+        isn't read, nor is any file for HEAD.
+        """
         query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
         try:
             found = mock_outputs.find_file(self.server.mock_outputs_dir, query)
+            if found is None:
+                self._send_json(HTTPStatus.NOT_FOUND, {"msg": "Not found"})
+                return
+            media_type, file, headers = found
+            limit = query.get("max_bytes")
+            if limit is not None and not re.fullmatch("[0-9]{1,15}", limit):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"msg": "Wrong max_bytes"})
+                return
+            loaded = mock_outputs.load(
+                file,
+                None if limit is None else int(limit),
+                content=self.command != "HEAD",
+            )
         except mock_outputs.FAILURES as exc:
             self._mock_failure(exc)
             return
-        if found is None:
-            self._send_json(HTTPStatus.NOT_FOUND, {"msg": "Not found"})
+        if loaded is None:
+            status = HTTPStatus.REQUEST_ENTITY_TOO_LARGE
+            self._send_json(status, {"msg": "The file is too large"})
             return
-        self._send(HTTPStatus.OK, *found)
+        size, data = loaded
+        self._send(HTTPStatus.OK, media_type, data, headers, size=size)
 
     def _mock_failure(self, exc: Exception) -> None:
         """Send the error of mock outputs that can't be read.
@@ -1490,6 +1509,8 @@ class FormHandler(BaseHTTPRequestHandler):
         media_type: str,
         data: bytes,
         headers: Mapping[str, str] | None = None,
+        *,
+        size: int | None = None,
     ) -> None:
         """Send a response, with headers that keep the page to its own files.
 
@@ -1500,10 +1521,11 @@ class FormHandler(BaseHTTPRequestHandler):
             media_type: Value of ``Content-Type``.
             data: The body.
             headers: Further headers, or other values for the default ones.
+            size: The size of the body, for HEAD without ``data``.
         """
         self.send_response(status)
         self.send_header("Content-Type", media_type)
-        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Length", str(len(data) if size is None else size))
         defaults = {
             "Content-Security-Policy": "default-src 'self'",
             "X-Content-Type-Options": "nosniff",

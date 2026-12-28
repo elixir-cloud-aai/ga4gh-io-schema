@@ -183,6 +183,51 @@ def test_media_types_that_the_viewers_check(name: str, media_type: str) -> None:
     assert mock_outputs.media_type(f"results/{name}") == media_type
 
 
+def test_head_does_not_read_the_file(
+    workflow: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test that HEAD gives the size of a file that is too large to read.
+
+    Args:
+        workflow: A workflow to edit.
+        monkeypatch: Pytest's monkeypatch fixture.
+    """
+    size = 2**40
+    with (workflow / "mock-outputs" / "results" / "plot.png").open("wb") as file:
+        file.truncate(size)  # Sparse: takes no space
+    contents: list[bool] = []
+    load = mock_outputs.load
+
+    def record(*args: Any, **kwargs: Any) -> Any:
+        found = load(*args, **kwargs)
+        contents.append(bool(found and found[1]))
+        return found
+
+    monkeypatch.setattr(mock_outputs, "load", record)
+    path = file_path("results/plot.png")
+    with serve(workflow.parent) as port:
+        status, headers, _ = ask(port, path, "HEAD")
+        assert (status, headers["Content-Length"]) == (200, str(size))
+        # Nor does a request with a limit
+        for method in ("GET", "HEAD"):
+            assert ask(port, f"{path}&max_bytes=10", method)[0] == 413
+    assert contents == [False] * 3
+
+
+def test_limit_of_a_file() -> None:
+    """Test the largest size that a request accepts, and wrong limits."""
+    path = file_path("results/log.txt")
+    content = (WORKFLOW / "mock-outputs" / "results" / "log.txt").read_bytes()
+    with serve(WORKFLOW.parent) as port:
+        assert ask(port, f"{path}&max_bytes={len(content)}")[2] == content
+        status, headers, body = ask(port, f"{path}&max_bytes={len(content) - 1}")
+        assert status == 413
+        assert headers["Content-Type"] == "application/json"
+        assert json.loads(body) == {"msg": "The file is too large"}
+        for wrong in ("x", "-1", "1.5", "%C2%B2", "9" * 20):
+            assert ask(port, f"{path}&max_bytes={wrong}")[0] == 400
+
+
 def test_only_get_and_head() -> None:
     """Test that HEAD gives the headers of GET, and other methods nothing."""
     path = file_path("results/report.html")
@@ -292,6 +337,14 @@ def test_listed_names_are_encoded(workflow: Path) -> None:
     assert headers["Content-Disposition"] == (
         "attachment; filename*=UTF-8''50%25%20%C3%A4%26b.dat"
     )
+
+
+def test_download_names_do_not_pose_as_others() -> None:
+    """Test that a name loses characters that change the direction of text."""
+    marks = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+    for mark in marks:
+        name = mock_outputs.attachment(f"results/a{mark}gnp.exe")
+        assert name == "attachment; filename*=UTF-8''a%EF%BF%BDgnp.exe"
 
 
 @pytest.mark.parametrize("linked", ["file", "directory", "files", "object", "workflow"])

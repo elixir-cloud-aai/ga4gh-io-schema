@@ -46,6 +46,9 @@ FILE_POLICY = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inl
 
 #: Characters that no segment of a listed path can have.
 _FORBIDDEN = re.compile(r"[\x00-\x1f\x7f-\x9f\\/]")
+#: Characters that change the direction of text, so that a name can seem to
+#: have another extension; also in ``outputs.js``.
+_DIRECTION = re.compile("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 _BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 
 #: What reading mock outputs can raise: files that can't be read or aren't
@@ -92,7 +95,7 @@ def describe(root: Path | None, schema: dict[str, Any], file_url: str) -> Any:
 
 def find_file(
     root: Path | None, query: Mapping[str, str]
-) -> tuple[str, bytes, dict[str, str]] | None:
+) -> tuple[str, Path, dict[str, str]] | None:
     """Find the file that a request names, if the mock outputs list it.
 
     Args:
@@ -102,9 +105,9 @@ def find_file(
             attachment, ``download`` with the value ``1``.
 
     Returns:
-        The media type, the content and further headers of the response, or
-        ``None`` if no such file is listed. Files are untrusted: all have
-        :data:`FILE_POLICY`.
+        The media type, the file (see :func:`load`) and further headers of
+        the response, or ``None`` if no such file is listed. Files are
+        untrusted: all have :data:`FILE_POLICY`.
 
     Raises:
         OSError, ValueError, RecursionError: If the mock outputs can't be read
@@ -114,13 +117,41 @@ def find_file(
         return None
     path = query.get("path", "")
     key = (query["tool"], query["version"], query["type"])
-    content = read_file(root, key, path)
-    if content is None:
+    file = locate_file(root, key, path)
+    if file is None:
         return None
     headers = {"Content-Security-Policy": FILE_POLICY}
     if query.get("download") == "1":
         headers["Content-Disposition"] = attachment(path)
-    return media_type(path), content, headers
+    return media_type(path), file, headers
+
+
+def load(
+    file: Path, limit: int | None, *, content: bool = True
+) -> tuple[int, bytes] | None:
+    """Get the size of a file and, only if asked for and allowed, its content.
+
+    Args:
+        file: The file.
+        limit: The largest size to read, in bytes, if there is one.
+        content: Whether to read the content.
+
+    Returns:
+        The size and the content (empty without ``content``), or ``None`` if
+        the file is larger than the limit.
+
+    Raises:
+        OSError: If the file can't be read.
+    """
+    with file.open("rb") as stream:
+        size = os.fstat(stream.fileno()).st_size
+        if limit is not None and size > limit:
+            return None
+        if not content:
+            return size, b""
+        # No more than checked, also if the file grows in the meantime
+        data = stream.read(size)
+        return len(data), data
 
 
 def workflow_key(schema: Any) -> Key | None:
@@ -223,8 +254,8 @@ def with_urls(value: Any, url: Callable[[str], str]) -> Any:
     return value
 
 
-def read_file(root: Path, key: Key, path: str) -> bytes | None:
-    """Read a mock output file of a workflow.
+def locate_file(root: Path, key: Key, path: str) -> Path | None:
+    """Find a mock output file of a workflow.
 
     Args:
         root: The directory whose subdirectories are workflows.
@@ -232,11 +263,11 @@ def read_file(root: Path, key: Key, path: str) -> bytes | None:
         path: The path of the file, relative to ``mock-outputs/``.
 
     Returns:
-        The content; ``None`` if the object of the workflow doesn't list the
-        file, or there is no such file.
+        The file; ``None`` if the object of the workflow doesn't list it, or
+        there is no such file.
 
     Raises:
-        OSError: If the object or the file can't be read.
+        OSError: If the object can't be read.
         ValueError: If the object isn't valid.
     """
     found = load_object(root, key)
@@ -253,7 +284,7 @@ def read_file(root: Path, key: Key, path: str) -> bytes | None:
     if path not in listed:
         return None
     try:
-        return _read(root, directory / FILES_NAME / path)
+        return _regular_file(root, directory / FILES_NAME / path)
     except FileNotFoundError:
         return None
 
@@ -277,9 +308,11 @@ def attachment(path: str) -> str:
         path: The path of the file.
 
     Returns:
-        The value of the header, with the name of the file percent-encoded.
+        The value of the header, with the name of the file percent-encoded and
+        U+FFFD for characters that change the direction of text, as the page
+        shows it.
     """
-    name = quote(path.rsplit("/", 1)[-1], safe="")
+    name = quote(_DIRECTION.sub("\ufffd", path.rsplit("/", 1)[-1]), safe="")
     return f"attachment; filename*=UTF-8''{name}"
 
 
@@ -301,22 +334,38 @@ def _read_json(root: Path, path: Path) -> Any:
 
 
 def _read(root: Path, path: Path) -> bytes:
-    """Read a regular file below a directory, without following links.
+    """Read a regular file below a directory (see :func:`_regular_file`).
+
+    Args:
+        root: The directory.
+        path: The file.
+
+    Returns:
+        The content.
+
+    Raises:
+        OSError: If the file can't be read.
+    """
+    return _regular_file(root, path).read_bytes()
+
+
+def _regular_file(root: Path, path: Path) -> Path:
+    """Find a regular file below a directory, without following links.
 
     Args:
         root: The directory, which may be behind a link itself.
         path: The file, a path that starts with ``root``.
 
     Returns:
-        The content.
+        The file, with the links to ``root`` resolved.
 
     Raises:
         FileNotFoundError: If there is no such regular file, or a link leads
             to it: files outside the directory are never read.
-        OSError: If the file can't be read.
+        OSError: If the file can't be looked up.
     """
     real = root.resolve() / path.relative_to(root)
     # Not Path.resolve(), which fails for a link to itself before Python 3.13
     if os.path.realpath(real) != str(real) or not real.is_file():
         raise FileNotFoundError(f"No such file: {path}")
-    return real.read_bytes()
+    return real
