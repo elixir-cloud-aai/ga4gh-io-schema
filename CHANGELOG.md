@@ -73,6 +73,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   version `1.1.0` now. The host serves them from `examples/`
   (`--mock-outputs-dir`; `/api/outputs`, `/api/outputs/file`), only the files
   that the object lists, sandboxed. The page doesn't show them yet. (#161)
+- The demo page has buttons in its header for the colour scheme: System
+  (the default), Light and Dark. The browser remembers a pick, which applies
+  before the page is painted; where storage is blocked, it lasts until the
+  page loads again. The page's colours need a browser with the CSS function
+  `light-dark()` (Chrome 123, Firefox 120, Safari 17.5 or later). The
+  package and the profile are unchanged. (#150)
 
 ### Fixed
 
