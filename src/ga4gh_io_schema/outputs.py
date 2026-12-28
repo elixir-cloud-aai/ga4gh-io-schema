@@ -27,6 +27,7 @@ from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 
 from ga4gh_io_schema.patterns import ValuesValidator
+from ga4gh_io_schema.references import DOCUMENT_URI
 from ga4gh_io_schema.validator import validate_schema
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -57,8 +58,6 @@ _USERINFO = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/]*@")
 _WINDOWS_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 # A percent sign that doesn't start a valid percent-encoded octet
 _BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
-# Base URI of a schema document without $id, to resolve its local references
-_DOCUMENT_URI = "urn:ga4gh-io-schema:document"
 # Keywords that give a schema a shape that values are converted by, or kept
 # as they are (`prefixItems`)
 _SHAPE = frozenset(
@@ -483,7 +482,7 @@ def _registry(schema: dict[str, Any]) -> tuple[str, Registry]:
         The base URI of the schema (its ``$id``, or a URN if it has none),
         and a registry with the schema and its embedded resources.
     """
-    base = schema.get("$id", _DOCUMENT_URI)
+    base = schema.get("$id", DOCUMENT_URI)
     resource = Resource.from_contents(schema, default_specification=DRAFT202012)
     return base, Registry().with_resource(base, resource).crawl()
 

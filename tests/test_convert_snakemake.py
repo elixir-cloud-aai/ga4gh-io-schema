@@ -508,6 +508,16 @@ def test_load_schema_rejects_huge_numbers(text: str) -> None:
         load_schema(text, "x")
 
 
+def test_load_schema_rejects_long_sexagesimal_numbers() -> None:
+    """Test that PyYAML bounds base-60 integers (CVE-2026-142207).
+
+    Versions before 6.0.5 read them in time quadratic in their length; the
+    number is short enough for them to accept it at once.
+    """
+    with pytest.raises(SourceError, match="sexagesimal"):
+        load_schema("a: 1" + ":1" * 2000, "x")
+
+
 # --- Structure --------------------------------------------------------------
 
 

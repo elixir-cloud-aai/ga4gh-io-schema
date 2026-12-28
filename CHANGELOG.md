@@ -12,6 +12,36 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Breaking changes
+
+- Two new test vectors in `tests/vectors/wes-outputs/` fix results that
+  output normalisers could choose before, and that the reference normaliser
+  (`normalise_outputs()`, `ga4gh-io-schema outputs`) got wrong. The text of
+  the specification and the results of the existing vectors don't change. To
+  migrate, change other normalisers as follows. (#178)
+  - A directory output that is the output directory itself, with or without
+    a trailing `/`, gets the URI of the output directory; before, it was
+    reported as unconverted (`output-dir-as-directory`).
+  - Only strings in the place of a file reference find a listed file; before,
+    a text output that equals the URI of a listed file removed it from
+    `unmatchedFiles` (`text-equals-file-uri`).
+- `validate_schema` rejects an IO schema with a reference (`$ref` or
+  `$dynamicRef`) to content of the document that isn't a valid schema by the
+  profile's rules, for example a `default` of `{"type": "bogus"}`, or with a
+  reference that can't be followed, such as a pointer into a string; or with
+  a nested schema whose `$id` is that of the document. The error names the
+  reference and its location. This applies to every subcommand and function
+  that validates an IO schema (also `convert`, for its result) and to the
+  host of the form. Before, checking values against most of these schemas
+  raised an unexpected exception (e.g., `UnknownType`), on which the host
+  closed the connection; schemas with a mistake only in an annotation (e.g.,
+  `"title": 5`) or an `x-ga4gh-*` keyword of the target worked, and are
+  rejected now, too. To migrate, correct the content that the reference
+  points to, the reference, or the nested `$id`. References to valid schemas
+  still work wherever these are, and the meta-schema is unchanged. The
+  specification allows validators to refuse these schemas, as an exception in
+  requirement 1 of the validator class; they don't have to. (#183)
+
 ### Added
 
 - The host of the form sends a bearer token to the WES, for a WES that
@@ -80,6 +110,21 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `light-dark()` (Chrome 123, Firefox 120, Safari 17.5 or later). The
   package and the profile are unchanged. (#150)
 
+### Changed
+
+- "Writing tabular files" says how clients check an empty cell: as a missing
+  member of the row. A clarification, not a requirement. The demo form now
+  treats `null` this way, too: as missing in a required column, instead of
+  writing an empty cell, and as an empty cell in an optional column, whatever
+  its type. (#197)
+
+### Security
+
+- The `snakemake` extra requires PyYAML 6.0.5 or later. `convert snakemake`
+  reads YAML schemas with it, and earlier versions take time quadratic in
+  the length of a sexagesimal integer (CVE-2026-142207; about 16 s for
+  400 kB). To upgrade an installation, install the extra again. (#190)
+
 ### Fixed
 
 - The reference output normaliser converts values behind `allOf` if exactly
@@ -110,17 +155,6 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Breaking changes
 
-- Two new test vectors in `tests/vectors/wes-outputs/` fix results that
-  output normalisers could choose before, and that the reference normaliser
-  (`normalise_outputs()`, `ga4gh-io-schema outputs`) got wrong. The text of
-  the specification and the results of the existing vectors don't change. To
-  migrate, change other normalisers as follows. (#178)
-  - A directory output that is the output directory itself, with or without
-    a trailing `/`, gets the URI of the output directory; before, it was
-    reported as unconverted (`output-dir-as-directory`).
-  - Only strings in the place of a file reference find a listed file; before,
-    a text output that equals the URI of a listed file removed it from
-    `unmatchedFiles` (`text-equals-file-uri`).
 - The converters mark every input and output that the source declares as a
   file or a directory (or that may hold one) as a file reference, or fail
   with exit status 1 (a `ConversionError` in the Python API); before, they
