@@ -337,6 +337,8 @@ FILE = {"type": "string", "x-ga4gh-file": {"kind": "file"}}
         {"allOf": [{"$ref": "#/$defs/file"}, {"$ref": "#/$defs/file"}]},
         {"allOf": [{"pattern": "html$"}, {"anyOf": [FILE, {"type": "null"}]}]},
         {"oneOf": [{"type": "null"}, {"allOf": [FILE]}]},
+        {"anyOf": [FILE, {"type": "null", "title": "No file"}]},
+        {"oneOf": [{"type": ["null"]}, FILE]},
         {"allOf": [FILE, True, {"$ref": "#/$defs/plain"}]},
         {"allOf": [FILE], "anyOf": [{"minLength": 1}, {"pattern": "^s3"}]},
         {"$ref": "#/$defs/plain", "allOf": [FILE]},
@@ -360,6 +362,10 @@ def test_one_shape_among_branches(prop: dict[str, Any]) -> None:
         {"allOf": [FILE, {"type": "string", "x-ga4gh-file": {"kind": "directory"}}]},
         {"allOf": [{"items": FILE}, {"prefixItems": [FILE]}]},
         {"anyOf": [FILE, {"type": "array", "items": FILE}]},
+        # Branches that allow more than null
+        {"anyOf": [FILE, {"type": ["null", "integer"]}]},
+        {"anyOf": [FILE, {"title": "Anything"}]},
+        {"anyOf": [FILE, True]},
         # No shape behind a cycle, or a reference to nothing
         {"$ref": "#/$defs/cycle"},
         {"$ref": "#/$defs/nowhere"},

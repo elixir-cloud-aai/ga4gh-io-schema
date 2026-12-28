@@ -1,0 +1,8 @@
+{
+  "description": "Optional files whose null branch has an annotation (title, description) next to its type, or its type in an array. Such a branch only allows null, so the other one gives a value its shape, as next to a plain {\"type\": \"null\"}. An output that is null is absent.",
+  "conformance": "conformant",
+  "outputs": {
+    "report": "s3://example-bucket/runs/run-22/report.html",
+    "log": "s3://example-bucket/runs/run-22/run.log"
+  }
+}
