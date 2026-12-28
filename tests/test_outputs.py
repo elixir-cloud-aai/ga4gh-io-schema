@@ -416,9 +416,9 @@ def test_malformed_annotations_behind_references(annotation: Any) -> None:
     Args:
         annotation: The malformed ``x-ga4gh-file``.
     """
-    defs = {"f": {"default": {"x-ga4gh-file": annotation}}}
-    result = normalise_one({"$ref": "#/$defs/f/default"}, "/data/out/a", defs)
-    assert result.outputs == {"x": f"{BASE}/a"}
+    context = outputs_module._Context(base=BASE, local="/data/out")
+    scope = ({"x-ga4gh-file": annotation}, None)
+    assert outputs_module._convert("/data/out/a", scope, context) == f"{BASE}/a"
 
 
 @pytest.mark.parametrize(
