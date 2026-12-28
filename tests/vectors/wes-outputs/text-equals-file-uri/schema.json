@@ -22,6 +22,25 @@
           "x-ga4gh-file": {
             "kind": "file"
           }
+        },
+        "reads": {
+          "anyOf": [
+            {
+              "type": "string",
+              "x-ga4gh-file": {
+                "kind": "file"
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "x-ga4gh-file": {
+                  "kind": "file"
+                }
+              }
+            }
+          ]
         }
       },
       "additionalProperties": false

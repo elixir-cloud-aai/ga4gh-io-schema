@@ -3,6 +3,7 @@
   "state": "COMPLETE",
   "outputs": {
     "log_uri": "s3://example-bucket/runs/run-20/log.txt",
-    "report": "s3://example-bucket/runs/run-20/report.html"
+    "report": "s3://example-bucket/runs/run-20/report.html",
+    "reads": "s3://example-bucket/runs/run-20/s1.bam"
   }
 }

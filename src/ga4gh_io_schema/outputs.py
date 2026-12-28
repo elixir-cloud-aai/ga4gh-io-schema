@@ -13,6 +13,7 @@ The normaliser never fetches anything: it works on the run log, the files
 that the server lists, and the options that the deployment gives.
 """
 
+import contextlib
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -58,8 +59,6 @@ _WINDOWS_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 _BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 # Base URI of a schema document without $id, to resolve its local references
 _DOCUMENT_URI = "urn:ga4gh-io-schema:document"
-# Most references followed in a row, against reference cycles
-_MAX_REFS = 32
 # Keywords that give a schema a shape that values are converted by, or kept
 # as they are (`prefixItems`)
 _SHAPE = frozenset(
@@ -258,20 +257,20 @@ def normalise_outputs(
 
     checked = _check_listing(listing, base, result.skipped_files)
     covered: set[tuple[str, ...]] = set()
-    # URIs that file references reported by name were given
-    found: set[str] = set()
     engine_names = _engine_names(schema, properties)
     for name, prop in properties.items():
         engine_name = engine_names[name]
         if engine_name in named:
-            value = named[engine_name]
-            _take_named(name, prop, value, resolver, context, result, found)
+            _take_named(name, prop, named[engine_name], resolver, context, result)
         elif isinstance(prop, dict) and "x-ga4gh-output-glob" in prop:
             _take_glob(name, prop, checked, context, result, covered)
 
     for engine_name, value in named.items():
         if engine_name not in engine_names.values():
             result.undeclared[engine_name] = value
+    found: set[str] = set()
+    for name, value in result.outputs.items():
+        _find_files(value, _applied([(properties[name], resolver)]), found)
     result.unmatched_files = sorted(
         uri
         for uri in (_build_uri(base, s) for s in checked if s not in covered)
@@ -636,7 +635,6 @@ def _take_named(
     resolver: "Resolver[Any]",
     context: _Context,
     result: NormalisedOutputs,
-    found: set[str],
 ) -> None:
     """Add an output that the engine reports by name.
 
@@ -647,35 +645,23 @@ def _take_named(
         resolver: Resolver of the references of the IO schema.
         context: Options for turning paths into URIs.
         result: The result to add to.
-        found: Set of the URIs of file references, updated.
     """
     if value is None:
         return
-    uris: list[str] = []
     try:
-        result.outputs[name] = _convert(value, prop, resolver, context, uris)
-        # Not those of an output that is absent because one of its values
-        # can't be converted
-        found.update(uris)
+        result.outputs[name] = _convert(value, _shape(prop, resolver), context)
     except _Unconvertible as exc:
         result.unconverted.append(
             UnconvertedOutput(output=name, value=value, reason=str(exc))
         )
 
 
-def _convert(
-    value: Any,
-    schema: Any,
-    resolver: "Resolver[Any]",
-    context: _Context,
-    uris: list[str],
-) -> Any:
+def _convert(value: Any, shape: "_Scope", context: _Context) -> Any:
     """Convert a reported value into the shape of its schema.
 
     File references become URIs (the ``location`` of CWL ``File`` and
     ``Directory`` objects, paths under the output directory as URIs);
-    arrays, records, objects of files, and schemas whose shape comes from one
-    branch (see :func:`_shape`) are converted item by item. ``null``
+    arrays, records and objects of files are converted item by item. ``null``
     items of arrays are left out; ``null`` values in objects are kept (they
     are allowed where the schema says so, e.g., an optional member of a WDL
     struct). Other values are kept as they are, also if they don't fit the
@@ -683,10 +669,8 @@ def _convert(
 
     Args:
         value: The reported value, not ``null``.
-        schema: Its schema.
-        resolver: Resolver of the references of the IO schema.
+        shape: The schema that gives the value its shape (see :func:`_shape`).
         context: Options for turning paths into URIs.
-        uris: List that the values of file references are appended to.
 
     Returns:
         The converted value.
@@ -694,110 +678,181 @@ def _convert(
     Raises:
         _Unconvertible: If a file reference can't be given as a URI.
     """
-    schema, resolver = _shape(schema, resolver)
+    schema, resolver = shape
     if not isinstance(schema, dict):
         return value
     if "x-ga4gh-file" in schema:
-        value = _convert_file(value, schema["x-ga4gh-file"], context)
-        if isinstance(value, str):
-            uris.append(value)
-        return value
+        return _convert_file(value, schema["x-ga4gh-file"], context)
     if isinstance(value, list) and "prefixItems" not in schema:
-        items = schema.get("items", True)
-        return [
-            _convert(item, items, resolver, context, uris)
-            for item in value
-            if item is not None
-        ]
+        items = _shape(schema.get("items", True), resolver)
+        return [_convert(item, items, context) for item in value if item is not None]
     if isinstance(value, dict):
         properties = schema.get("properties", {})
-        additional = schema.get("additionalProperties", True)
+        additional = _shape(schema.get("additionalProperties", True), resolver)
         return {
             key: None
             if item is None
             else _convert(
-                item, properties.get(key, additional), resolver, context, uris
+                item,
+                _shape(properties[key], resolver) if key in properties else additional,
+                context,
             )
             for key, item in value.items()
         }
     return value
 
 
-def _shape(schema: Any, resolver: "Resolver[Any]") -> tuple[Any, "Resolver[Any]"]:
+#: A schema, and the resolver of its references.
+_Scope = tuple[Any, "Resolver[Any] | None"]
+
+
+def _shape(schema: Any, resolver: "Resolver[Any] | None") -> _Scope:
     """Find the schema that gives a value its shape.
 
-    Follows ``$ref``, the only branch of ``anyOf`` or ``oneOf`` that isn't
-    ``null``, and the branches of ``allOf``, at any depth.
+    This is the schema itself if it has one of the keywords of ``_SHAPE``.
+    Otherwise it is found, in this order, behind ``$ref``, the only branch of
+    ``anyOf`` or of ``oneOf`` that isn't ``null``, or ``allOf``, if exactly
+    one of its branches leads to a shape.
 
     Args:
         schema: The schema of the value.
-        resolver: Resolver for its references.
+        resolver: Resolver of its references.
 
     Returns:
-        The one schema with a shape, and its resolver; the schema itself if
-        there is none, or several.
+        The schema with the shape, or the given one if there is none, and
+        its resolver.
     """
-    schema, resolver = _follow(schema, resolver)
-    found = []
-    pending = [(schema, resolver)]
-    # Each branch once: with shared definitions, there can be exponentially
-    # many ways to it
-    visited: set[int] = set()
-    while pending:
-        node, scope = _follow(*pending.pop())
-        if not isinstance(node, dict) or id(node) in visited:
-            continue
-        visited.add(id(node))
-        if _SHAPE & set(node):
-            found.append((node, scope))
-            continue
-        pending.extend((branch, scope) for branch in _branches(node))
-    return found[0] if len(found) == 1 else (schema, resolver)
+    return _search(schema, resolver, set()) or (schema, resolver)
 
 
-def _branches(schema: dict[str, Any]) -> list[Any]:
-    """Return the branches that can give a schema its shape.
-
-    Args:
-        schema: A schema without a shape of its own.
-
-    Returns:
-        The branches of ``allOf``, and those of ``anyOf`` and ``oneOf`` if
-        only one of them isn't ``null``.
-    """
-    branches = list(schema.get("allOf", []))
-    for keyword in ("anyOf", "oneOf"):
-        others = [b for b in schema.get(keyword, []) if b != {"type": "null"}]
-        if len(others) == 1:
-            branches.extend(others)
-    return branches
-
-
-def _follow(schema: Any, resolver: "Resolver[Any]") -> tuple[Any, "Resolver[Any]"]:
-    """Follow the ``$ref`` of a schema that has no shape of its own.
+def _search(
+    schema: Any, resolver: "Resolver[Any] | None", visited: set[int]
+) -> _Scope | None:
+    """Search for the shape of a value in a schema and its branches.
 
     Args:
         schema: The schema.
-        resolver: Resolver for its references.
+        resolver: Resolver of its references.
+        visited: Identities of the schemas seen before in this search. Each
+            is visited once: with shared definitions, there can be
+            exponentially many ways to it.
 
     Returns:
-        The schema that describes the shape (``True`` if a reference can't be
-        resolved, so that the value is kept as it is), and its resolver.
+        The schema with the shape and its resolver, or ``None``.
     """
-    depth = 0
-    while isinstance(schema, dict) and "$ref" in schema and not _SHAPE & set(schema):
-        if depth >= _MAX_REFS:
-            return True, resolver
-        try:
+    if not isinstance(schema, dict) or id(schema) in visited:
+        return None
+    visited.add(id(schema))
+    if _SHAPE & set(schema):
+        return schema, resolver
+    for keyword, options in _branches(schema, resolver):
+        if len(options) > 1 and keyword != "allOf":
+            continue
+        shapes = [_search(*option, visited) for option in options]
+        found = [shape for shape in shapes if shape is not None]
+        if len(found) == 1:
+            return found[0]
+    return None
+
+
+def _branches(
+    schema: dict[str, Any], resolver: "Resolver[Any] | None"
+) -> Iterator[tuple[str, list[_Scope]]]:
+    """Yield the branches of a schema that apply to the same value.
+
+    Args:
+        schema: The schema.
+        resolver: Resolver of its references.
+
+    Yields:
+        A keyword and its branches, without ``{"type": "null"}``: the target
+        of ``$ref``, if it can be resolved (validation reports it if not),
+        and the branches of ``anyOf``, ``oneOf`` and ``allOf``.
+    """
+    if "$ref" in schema and resolver is not None:
+        with contextlib.suppress(Unresolvable):
             resolved = resolver.lookup(schema["$ref"])
-        except Unresolvable:
-            return True, resolver
-        schema, resolver = resolved.contents, resolved.resolver
-        depth += 1
-    return schema, resolver
+            yield "$ref", [(resolved.contents, resolved.resolver)]
+    for keyword in ("anyOf", "oneOf", "allOf"):
+        if isinstance(schema.get(keyword), list):
+            options = [b for b in schema[keyword] if b != {"type": "null"}]
+            yield keyword, [(option, resolver) for option in options]
 
 
-def _convert_file(value: Any, annotation: dict[str, Any], context: _Context) -> Any:
+def _find_files(value: Any, schemas: list[_Scope], found: set[str]) -> None:
+    """Collect the strings of an output that are values of file references.
+
+    Unlike :func:`_shape`, this takes every branch into account: a value that
+    is kept as it is (e.g., of a union) can still be a file.
+
+    Args:
+        value: The value of the output, or a value in it.
+        schemas: All schemas that apply to it (see :func:`_applied`).
+        found: Set that the strings are added to.
+    """
+    if isinstance(value, str):
+        if any("x-ga4gh-file" in schema for schema, _ in schemas):
+            found.add(value)
+    elif isinstance(value, list):
+        slots = [
+            (dict(enumerate(s.get("prefixItems", []))), s.get("items"), r)
+            for s, r in schemas
+        ]
+        _find_in_members(enumerate(value), slots, found)
+    elif isinstance(value, dict):
+        members = [
+            (s.get("properties", {}), s.get("additionalProperties"), r)
+            for s, r in schemas
+        ]
+        _find_in_members(value.items(), members, found)
+
+
+def _find_in_members(
+    members: Iterable[tuple[Any, Any]],
+    schemas: list[tuple[dict[Any, Any], Any, "Resolver[Any] | None"]],
+    found: set[str],
+) -> None:
+    """Collect the files among the items of an array or the members of an object.
+
+    Args:
+        members: The indexes or names, with the values.
+        schemas: For each schema of the array or object: its schemas by
+            index or name, the schema of all others, and the resolver.
+        found: Set that the strings are added to.
+    """
+    # Once for all members that no schema names
+    rest = _applied([(other, r) for _, other, r in schemas])
+    for key, member in members:
+        applied = rest
+        if any(key in named for named, _, _ in schemas):
+            applied = _applied(
+                [(named.get(key, other), r) for named, other, r in schemas]
+            )
+        _find_files(member, applied, found)
+
+
+def _applied(scopes: list[_Scope]) -> list[_Scope]:
+    """List the schemas that may apply to a value, with all their branches.
+
+    Args:
+        scopes: The schemas of the value.
+
+    Returns:
+        These schemas and those behind ``$ref``, ``anyOf``, ``oneOf`` and
+        ``allOf``, at any depth, without boolean schemas, each once.
+    """
+    schemas: dict[int, _Scope] = {}
+    pending = list(scopes)
+    while pending:
+        schema, resolver = pending.pop()
+        if isinstance(schema, dict) and id(schema) not in schemas:
+            schemas[id(schema)] = (schema, resolver)
+            for _, options in _branches(schema, resolver):
+                pending.extend(options)
+    return list(schemas.values())
+
+
+def _convert_file(value: Any, annotation: Any, context: _Context) -> Any:
     """Convert a reported file reference into a URI.
 
     Args:
@@ -828,7 +883,8 @@ def _convert_file(value: Any, annotation: dict[str, Any], context: _Context) -> 
         value = _file_uri_path(value)
     if value.startswith("/"):
         if (
-            annotation.get("kind") == "directory"
+            isinstance(annotation, dict)
+            and annotation.get("kind") == "directory"
             and context.local is not None
             and value in (context.local, f"{context.local}/")
         ):

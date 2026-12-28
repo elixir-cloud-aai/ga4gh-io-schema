@@ -1,9 +1,10 @@
 {
-  "description": "A text output whose value is the URI of a listed file doesn't find that file: only file references do, so the file is reported as unmatched. The file that a file reference gives isn't.",
+  "description": "Only strings in the place of a file reference find a listed file: a text output whose value is the URI of a listed file doesn't, so the file is reported as unmatched. The files of a file reference and of a union with file references in several branches, whose value is kept as it is, aren't.",
   "conformance": "conformant",
   "outputs": {
     "log_uri": "s3://example-bucket/runs/run-20/log.txt",
-    "report": "s3://example-bucket/runs/run-20/report.html"
+    "report": "s3://example-bucket/runs/run-20/report.html",
+    "reads": "s3://example-bucket/runs/run-20/s1.bam"
   },
   "unmatchedFiles": [
     "s3://example-bucket/runs/run-20/log.txt"

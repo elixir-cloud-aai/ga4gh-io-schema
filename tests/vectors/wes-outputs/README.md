@@ -33,7 +33,9 @@ Each directory is one case:
   - `undeclared`: array of the names in the engine of outputs that the
     schema doesn't declare, sorted;
   - `unmatchedFiles`: array of the URIs of listed files that no output
-    found, sorted by code point;
+    found, sorted by code point; an output finds a file by its glob, or by
+    a string in the place of a file reference, in any branch of its schema,
+    not by a text that equals the URI;
   - `skippedFiles`: array of the listed entries that failed the checks, in
     the order of the listing, as they are reported: URIs without user
     information, query and fragment, objects and arrays as

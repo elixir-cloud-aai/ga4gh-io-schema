@@ -70,19 +70,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- The reference output normaliser (`normalise_outputs()` and
-  `ga4gh-io-schema outputs`) handles three cases that it got wrong. Each has
-  a new test vector in `tests/vectors/wes-outputs/`, which other normalisers
-  have to follow; the results of the existing vectors don't change. (#178)
-  - Values behind `allOf` are converted if exactly one of the branches gives
-    them a shape, for example a file reference in `$defs` with a `title` next
-    to `allOf`. Before, a local path was kept, and the run was
-    non-conformant (`file-in-all-of`).
-  - A directory output can be the output directory itself; before, it was
-    reported as unconverted (`output-dir-as-directory`).
-  - Only file references find a listed file. Before, any text output that
-    equals the URI of a listed file removed it from `unmatchedFiles`
-    (`text-equals-file-uri`).
+- The reference output normaliser converts values behind `allOf` if exactly
+  one of its branches gives them a shape, for example a file reference in
+  `$defs` with a `title` next to `allOf`. Before, a local path was kept, and
+  the run was non-conformant. Not breaking: file outputs already had to be
+  absolute URIs. New test vectors: `file-in-all-of` and
+  `all-of-several-shapes`. (#178)
 - The conformance suite has a case for an existing rule of the meta-schema:
   `x-ga4gh-output-glob` can't be next to a `$ref` to a file reference
   (`output-glob-behind-reference`). (#178)
@@ -99,6 +92,17 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Breaking changes
 
+- Two new test vectors in `tests/vectors/wes-outputs/` fix results that
+  output normalisers could choose before, and that the reference normaliser
+  (`normalise_outputs()`, `ga4gh-io-schema outputs`) got wrong. The text of
+  the specification and the results of the existing vectors don't change. To
+  migrate, change other normalisers as follows. (#178)
+  - A directory output that is the output directory itself, with or without
+    a trailing `/`, gets the URI of the output directory; before, it was
+    reported as unconverted (`output-dir-as-directory`).
+  - Only strings in the place of a file reference find a listed file; before,
+    a text output that equals the URI of a listed file removed it from
+    `unmatchedFiles` (`text-equals-file-uri`).
 - The converters mark every input and output that the source declares as a
   file or a directory (or that may hold one) as a file reference, or fail
   with exit status 1 (a `ConversionError` in the Python API); before, they

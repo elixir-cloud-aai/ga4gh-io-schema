@@ -1,5 +1,5 @@
 {
-  "description": "File references behind allOf, a common way to add a title to a shared definition: if exactly one of the branches gives the value a shape (a file reference, or an array or object of them), the value is converted by it, also through $ref and nested allOf. A branch that only adds a constraint doesn't count.",
+  "description": "Values behind allOf, a common way to add a title to a shared definition. A branch gives a value its shape if it has x-ga4gh-file, items, prefixItems, properties or additionalProperties, itself or behind $ref, a nested allOf, or an anyOf or oneOf with one branch besides null. If exactly one branch of allOf does, the value is converted by it (see all-of-several-shapes for several).",
   "conformance": "conformant",
   "outputs": {
     "report": "s3://example-bucket/runs/run-20/report.html",
