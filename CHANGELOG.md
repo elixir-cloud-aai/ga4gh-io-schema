@@ -80,6 +80,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `light-dark()` (Chrome 123, Firefox 120, Safari 17.5 or later). The
   package and the profile are unchanged. (#150)
 
+### Changed
+
+- "Writing tabular files" says how clients check an empty cell: as a missing
+  member of the row. A clarification, not a requirement. The demo form now
+  treats `null` this way, too: as missing in a required column, instead of
+  writing an empty cell, and as an empty cell in an optional column, whatever
+  its type. (#197)
+
 ### Fixed
 
 - The reference output normaliser converts values behind `allOf` if exactly
