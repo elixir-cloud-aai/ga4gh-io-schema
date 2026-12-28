@@ -133,8 +133,9 @@ missing member: readers such as Table Schema read it as missing by default
 the hint scalar types (`string`, `integer`, `number` or `boolean`), SHOULD
 NOT allow `null` in columns, and SHOULD NOT rely on the difference between
 an empty string and an absent value. An empty cell counts as a missing
-member: clients check it against `required` only, not against the column's
-schema or the rules of file references. File references in cells are absolute
+member: clients check the row as if it didn't have the member (for example,
+against `required`), and don't check the cell against the column's schema or
+the rules of file references. File references in cells are absolute
 URIs, as [File references in tabular
 files](files.md#file-references-in-tabular-files) requires.
 
