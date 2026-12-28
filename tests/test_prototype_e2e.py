@@ -263,6 +263,115 @@ def test_user_switches_between_inputs_and_outputs() -> None:
             browser.close()
 
 
+#: The background of the page, light and dark (``--bg`` of ``form.css``).
+LIGHT, DARK = "rgb(248, 250, 252)", "rgb(11, 15, 24)"
+#: Makes ``localStorage`` throw, as in a browser that blocks storage.
+BLOCK_STORAGE = """Object.defineProperty(window, "localStorage", {
+  get() { throw new DOMException("blocked", "SecurityError"); },
+});"""
+
+
+@pytest.mark.parametrize(
+    ("system", "own", "other", "own_name", "other_name"),
+    [
+        ("light", LIGHT, DARK, "Light", "Dark"),
+        ("dark", DARK, LIGHT, "Dark", "Light"),
+    ],
+)
+def test_user_switches_the_colour_scheme(
+    system: str, own: str, other: str, own_name: str, other_name: str
+) -> None:
+    """Test the buttons: mouse, keys, a reload, another page and the system."""
+    sync_api = _sync_api()
+    channel = os.environ.get("PROTOTYPE_BROWSER_CHANNEL")
+    background = "getComputedStyle(document.body).backgroundColor"
+    native = "getComputedStyle(document.documentElement).colorScheme"
+    with sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel=channel)
+        try:
+            page = browser.new_page(
+                viewport={"width": 360, "height": 640}, color_scheme=system
+            )
+            page.goto(f"{HOST}/{PICK}")
+            page.wait_for_selector("#title:has-text('I/O Schema demo')")
+            group = page.get_by_role("group", name="Colour scheme")
+
+            def button(name: str) -> Any:
+                return group.get_by_role("button", name=name, exact=True)
+
+            def pressed() -> list[str]:
+                return list(group.locator("[aria-pressed=true]").all_text_contents())
+
+            # The system's scheme by default; the header fits a narrow screen
+            assert pressed() == ["System"]
+            assert page.evaluate(background) == own
+            assert page.evaluate("document.documentElement.scrollWidth") <= 360
+            # Mouse: the other scheme, also for native controls
+            button(other_name).click()
+            assert pressed() == [other_name]
+            assert page.evaluate(background) == other
+            assert page.evaluate(native) == other_name.lower()
+            # On paper, a picked scheme is always light
+            page.emulate_media(media="print")
+            assert page.evaluate(background) == LIGHT
+            page.emulate_media(media="screen")
+            # Picking a workflow loads the page again, in the picked scheme
+            page.select_option("#workflow", label="Greetings 1.0.0 (NFL)")
+            page.wait_for_selector("#title:has-text('Greetings')")
+            assert pressed() == [other_name]
+            assert page.evaluate(background) == other
+            # Before the page's modules run: a plain load without them
+            page.route("**/app.js", lambda route: route.abort())
+            page.reload()
+            assert page.evaluate(background) == other
+            assert pressed() == [other_name]
+            # A pick stays when the system changes
+            page.emulate_media(color_scheme="light" if system == "dark" else "dark")
+            button(own_name).click()
+            assert page.evaluate(background) == own
+            # Keys: back to the system, which the page then follows
+            button("System").focus()
+            page.keyboard.press("Enter")
+            assert pressed() == ["System"]
+            assert page.evaluate(background) == other
+            page.emulate_media(color_scheme=system)
+            assert page.evaluate(background) == own
+            page.keyboard.press("Tab")
+            page.keyboard.press("Tab")
+            page.keyboard.press("Space")
+            assert pressed() == ["Dark"]
+            button("System").click()
+            page.reload()
+            assert pressed() == ["System"]
+            assert page.evaluate(background) == own
+        finally:
+            browser.close()
+
+
+def test_colour_scheme_works_where_storage_is_blocked() -> None:
+    """Test that the page works without storage, and a pick lasts for the page."""
+    sync_api = _sync_api()
+    channel = os.environ.get("PROTOTYPE_BROWSER_CHANNEL")
+    background = "getComputedStyle(document.body).backgroundColor"
+    with sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel=channel)
+        try:
+            page = browser.new_page(color_scheme="light")
+            errors: list[Any] = []
+            page.on("pageerror", lambda error: errors.append(error))
+            page.add_init_script(BLOCK_STORAGE)
+            page.goto(f"{HOST}/{PICK}")
+            page.wait_for_selector("#title:has-text('I/O Schema demo')")
+            page.get_by_role("button", name="Dark", exact=True).click()
+            assert page.evaluate(background) == DARK
+            page.reload()
+            page.wait_for_selector("#title:has-text('I/O Schema demo')")
+            assert page.evaluate(background) == LIGHT
+            assert errors == []
+        finally:
+            browser.close()
+
+
 def pick(schema: dict[str, Any]) -> str:
     """Build the query that picks the workflow of a schema.
 

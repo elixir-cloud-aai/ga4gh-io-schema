@@ -17,7 +17,9 @@ and aren't for deployment: no authentication, no TLS, no persistence (see
   the short commands.
 - Ports `8000` and `8080` free on `127.0.0.1` (or others, see
   [Testbed](testbed.md#run-it)).
-- A web browser.
+- A current web browser: the colours of the page use the CSS function
+  [`light-dark()`](https://developer.mozilla.org/en-US/docs/Web/CSS/color_value/light-dark)
+  (Chrome 123, Firefox 120, Safari 17.5 or later).
 - Network access for the first build only: it pulls `python:3.13-alpine`
   and installs this package with the versions of its dependencies locked
   in `uv.lock`, from PyPI. Nothing else
@@ -66,6 +68,13 @@ and picking another workflow keeps it open.
 
 ![The Outputs tab, open, with the note that its outputs will be mock
 data.](../assets/prototype/outputs.png)
+
+The buttons **System**, **Light** and **Dark** in the header set the colour
+scheme of the page. It follows the system until you pick light or dark; the
+browser remembers your pick for this address, also after a reload, and
+"System" goes back to following the system. If the browser blocks storage,
+the buttons still work, but a pick is lost when the page loads again (also
+when you pick another workflow).
 
 ### 1. Pick a workflow in TRS
 
@@ -254,7 +263,8 @@ python prototype/host/form_host.py --trs-url http://127.0.0.1:8080/ga4gh/trs/v2
   is set; the ports are bound to `127.0.0.1`. Keep it there: with a token,
   anyone who can reach the page submits runs under the token's identity.
 - **No persistence and no service registry:** the TRS and the WES are
-  given by URL; nothing is stored.
+  given by URL; nothing is stored, apart from the colour scheme that you
+  pick, in your browser.
 
 ## Test it
 
@@ -262,7 +272,8 @@ CI's job "End-to-end test" starts the stack and runs
 `tests/test_prototype_e2e.py`, which takes the path above twice: over the
 host's HTTP API, as the page does, and in a browser (Chromium, driven by
 Playwright), as a user does; it also gets the run requests of the seeded
-workflows, fills in the sample sheet as a table, and edits a schema of the
+workflows, fills in the sample sheet as a table, switches the tabs and the
+colour scheme, and edits a schema of the
 checkout while the stack runs (and restores it). Locally:
 
 ```bash

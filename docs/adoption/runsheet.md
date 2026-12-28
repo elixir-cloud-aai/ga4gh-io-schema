@@ -41,6 +41,9 @@ checkout of this repository, without a network once the image is built.
 2. Reload the page: the list "Workflow in TRS" has five workflows.
 3. Zoom the browser to 125–150% for the room; close other tabs and
    notifications.
+4. Pick the colour scheme for the room with the buttons in the header: for
+   example, "Light" for a projector in a bright room. The browser remembers
+   it; "System" goes back to the scheme of the laptop.
 
 ## The demo (10 minutes)
 
@@ -121,5 +124,6 @@ line of `examples/workflows/word-count-cwl/wc.cwl`:
 | "The schema may not match the workflow" for a workflow you didn't mean to change | A descriptor was edited and not restored. | `git checkout -- examples/workflows`, or `make demo-checksums` to accept the edit. |
 | An edit doesn't show | The page wasn't reloaded, or the file wasn't saved, or the edit is in the image, not in `examples/` (e.g., `prototype/`). | Save, reload the page and pick the workflow again. Changes to `prototype/` need `make demo` (rebuild). |
 | The page is blank or the form doesn't render | The browser blocks scripts, or an old cache. | Hard reload (Ctrl+Shift+R); try another browser (Chrome, Firefox). The host's API works without a browser: `curl http://127.0.0.1:8000/api/config`. |
+| The page has no colours | The browser is older than Chrome 123, Firefox 120 or Safari 17.5. | Update it, or use another one. The page works without its colours. |
 | The list of workflows is empty or lacks some, and `make demo-logs` shows "Permission denied" | The checkout isn't readable by other users (e.g., a umask of 077), and the stub runs as another user than the owner of the checkout: started with `docker compose` without `DEMO_UID`, or with rootless Docker. | `make demo` as the owner of the checkout (with rootless Docker: `make demo DEMO_UID=0 DEMO_GID=0`, because root in the container is you), or `chmod -R a+rX examples` in the checkout and reload the page. |
 | A copied workflow stays in the list after `git checkout -- examples/workflows` | New directories aren't tracked, so `git checkout` leaves them. | `git status` lists them; delete them, or `git clean -fd examples/workflows` (this deletes every untracked file there). |
