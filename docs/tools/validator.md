@@ -100,9 +100,10 @@ Validation Error: '$ref' points to '#/properties/inputs/properties/y/default', w
   the profile says which places hold schemas.
 
 Validators that only apply the meta-schema, such as those in [JavaScript
-validators](javascript.md), accept these schemas. The check goes beyond
-requirement 1 of [Validator](../specification/conformance.md#validator), by
-which a validator accepts every document that the meta-schema accepts.
+validators](javascript.md), accept these schemas. Both conform: requirement 1
+of [Validator](../specification/conformance.md#validator) allows a validator
+to refuse them, as an exception to accepting every document that the
+meta-schema accepts.
 
 ## Patterns of values
 

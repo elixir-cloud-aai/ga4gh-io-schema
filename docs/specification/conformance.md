@@ -96,7 +96,10 @@ together with the workflow engine that it runs.
    Together with requirement 3, this means that, when it validates against
    the profile (no other meta-schema asked for), it MUST accept every case
    in `valid/` and MUST reject every case in `invalid/` of the
-   [conformance suite](#conformance-suite) of that version.
+   [conformance suite](#conformance-suite) of that version. As an exception,
+   it MAY refuse a document with a reference (`$ref` or `$dynamicRef`) that
+   leads to something that isn't a valid schema or that can't be followed,
+   or with a nested schema that has the `$id` of the document.
 2. A validator MUST check the `format` keywords that the meta-schema uses
    (e.g., `uri` for `x-ga4gh-ontology`). As an exception to requirement 1,
    it MAY skip the `regex` format, which not every regular expression
