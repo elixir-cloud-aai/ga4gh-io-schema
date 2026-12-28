@@ -41,6 +41,9 @@ checkout of this repository, without a network once the image is built.
 2. Reload the page: the list "Workflow in TRS" has five workflows.
 3. Zoom the browser to 125–150% for the room; close other tabs and
    notifications.
+4. Pick the colour scheme for the room with the buttons in the header: for
+   example, "Light" for a projector in a bright room. The browser remembers
+   it; "System" goes back to the scheme of the laptop.
 
 ## The demo (10 minutes)
 

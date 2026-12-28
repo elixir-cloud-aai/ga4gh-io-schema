@@ -73,8 +73,9 @@ version is also that of the job "Test (lowest dependencies)" (see
 
 `tests/js/` runs the conformance suite and the examples through JavaScript
 validators (Ajv and @hyperjump/json-schema), offline, as described in
-[JavaScript validators](tools/javascript.md). `form.test.mjs` tests the
-logic of the [form proof of concept](adoption/form.md). CI runs them in the
+[JavaScript validators](tools/javascript.md). `form.test.mjs`,
+`tabs.test.mjs` and `theme.test.mjs` test the logic of the [form proof of
+concept](adoption/form.md) and its page. CI runs them in the
 job `Test (JavaScript)`. It needs Node.js 22 or later:
 
 ```bash

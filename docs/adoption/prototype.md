@@ -17,7 +17,9 @@ and aren't for deployment: no authentication, no TLS, no persistence (see
   the short commands.
 - Ports `8000` and `8080` free on `127.0.0.1` (or others, see
   [Testbed](testbed.md#run-it)).
-- A web browser.
+- A current web browser: the colours of the page use the CSS function
+  [`light-dark()`](https://developer.mozilla.org/en-US/docs/Web/CSS/color_value/light-dark)
+  (Chrome 123, Firefox 120, Safari 17.5 or later).
 - Network access for the first build only: it pulls `python:3.13-alpine`
   and installs this package with the versions of its dependencies locked
   in `uv.lock`, from PyPI. Nothing else
@@ -63,6 +65,13 @@ from a note that the outputs it will show are mock data, not those of a
 run. The arrow keys, Home and End move between the tabs; the open tab is
 kept in the URL (`#outputs`), so that a reload or a link opens it again,
 and picking another workflow keeps it open.
+
+The buttons **System**, **Light** and **Dark** in the header set the colour
+scheme of the page. It follows the system until you pick light or dark; the
+browser remembers your pick for this address, also after a reload, and
+"System" goes back to following the system. If the browser blocks storage,
+the buttons still work, but a pick is lost when the page loads again (also
+when you pick another workflow).
 
 ![The Outputs tab, open, with the note that its outputs will be mock
 data.](../assets/prototype/outputs.png)
