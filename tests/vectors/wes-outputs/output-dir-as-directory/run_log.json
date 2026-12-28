@@ -1,0 +1,13 @@
+{
+  "run_id": "run-20",
+  "state": "COMPLETE",
+  "outputs": {
+    "results": "/data/runs/run-20/out",
+    "results_slash": "/data/runs/run-20/out/",
+    "results_object": {
+      "class": "Directory",
+      "location": "file:///data/runs/run-20/out"
+    },
+    "report": "/data/runs/run-20/out"
+  }
+}

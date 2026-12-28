@@ -1,0 +1,9 @@
+{
+  "run_id": "run-20",
+  "state": "COMPLETE",
+  "outputs": {
+    "reads": [
+      "/data/runs/run-20/out/s1.bam"
+    ]
+  }
+}

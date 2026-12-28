@@ -274,6 +274,10 @@ INVALID = {
         "Validation Error: 'x-ga4gh-file' is a required property "
         "(at $.properties.outputs.properties.report)"
     ),
+    "output-glob-behind-reference": (
+        "Validation Error: 'type' is a required property "
+        "(at $.properties.outputs.properties.report)"
+    ),
     "output-glob-items-not-file": (
         "Validation Error: 'x-ga4gh-file' is a required property "
         "(at $.properties.outputs.properties.report.items)"

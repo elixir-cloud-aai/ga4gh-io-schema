@@ -307,28 +307,161 @@ def test_unresolvable_references_raise() -> None:
         normalise_outputs(schema, log)
 
 
-@pytest.mark.parametrize(
-    "defs",
-    [
-        {"a": {"$ref": "#/$defs/b"}, "b": {"$ref": "#/$defs/a"}},
-        {"a": {"$ref": "#/$defs/nowhere"}},
-    ],
-    ids=["cycle", "unresolvable"],
-)
-def test_follow_stops_at_cycles_and_unresolvable_references(
-    defs: dict[str, Any],
-) -> None:
-    """Test that the shape of a value is unknown behind a broken reference.
-
-    The value is then kept as it is (validation reports the reference).
+def normalise_one(
+    prop: Any, value: Any, defs: dict[str, Any] | None = None, **options: Any
+) -> NormalisedOutputs:
+    """Normalise a run with one output, ``x``, that the engine reports by name.
 
     Args:
-        defs: The definitions of the schema.
-    """
-    schema = {"$id": "https://example.org/s", "$defs": defs}
-    resolver = outputs_module._resolver(schema)
+        prop: Its schema.
+        value: The reported value.
+        defs: The ``$defs`` of the IO schema.
+        **options: Further options of the normaliser.
 
-    assert outputs_module._follow({"$ref": "#/$defs/a"}, resolver)[0] is True
+    Returns:
+        The result.
+    """
+    schema = copy.deepcopy(WORKFLOW)
+    schema["properties"]["outputs"] = {"type": "object", "properties": {"x": prop}}
+    schema["$defs"] = defs or {}
+    log = {"state": "COMPLETE", "outputs": {"x": value}}
+    return normalise_outputs(schema, log, BASE, "/data/out", **options)
+
+
+FILE = {"type": "string", "x-ga4gh-file": {"kind": "file"}}
+
+
+@pytest.mark.parametrize(
+    "prop",
+    [
+        {"allOf": [{"$ref": "#/$defs/file"}, {"$ref": "#/$defs/file"}]},
+        {"allOf": [{"pattern": "html$"}, {"anyOf": [FILE, {"type": "null"}]}]},
+        {"oneOf": [{"type": "null"}, {"allOf": [FILE]}]},
+        {"allOf": [FILE, True, {"$ref": "#/$defs/plain"}]},
+        {"allOf": [FILE], "anyOf": [{"minLength": 1}, {"pattern": "^s3"}]},
+        {"$ref": "#/$defs/plain", "allOf": [FILE]},
+    ],
+)
+def test_one_shape_among_branches(prop: dict[str, Any]) -> None:
+    """Test that a file is found behind ``allOf``, combined with others.
+
+    Args:
+        prop: The schema of the output.
+    """
+    defs = {"file": FILE, "plain": {"title": "Plain"}}
+    result = normalise_one(prop, "/data/out/r.html", defs)
+    assert result.outputs == {"x": f"{BASE}/r.html"}
+    assert result.conformance == CONFORMANT
+
+
+@pytest.mark.parametrize(
+    "prop",
+    [
+        {"allOf": [FILE, {"type": "string", "x-ga4gh-file": {"kind": "directory"}}]},
+        {"allOf": [{"items": FILE}, {"prefixItems": [FILE]}]},
+        {"anyOf": [FILE, {"type": "array", "items": FILE}]},
+        # No shape behind a cycle, or a reference to nothing
+        {"$ref": "#/$defs/cycle"},
+        {"$ref": "#/$defs/nowhere"},
+    ],
+)
+def test_values_without_one_shape_are_kept(prop: dict[str, Any]) -> None:
+    """Test that a value isn't converted if its shape isn't clear.
+
+    Args:
+        prop: The schema of the output.
+    """
+    schema = {"$defs": {"cycle": {"allOf": [{"$ref": "#/$defs/cycle"}]}}}
+    resolver = outputs_module._resolver(schema)
+    assert outputs_module._shape(prop, resolver)[0] is prop
+
+
+def test_a_single_union_branch_wins_over_all_of() -> None:
+    """Test that a constraint with ``items`` in ``allOf`` hides no files."""
+    files = {"type": "array", "items": FILE}
+    prop = {
+        "anyOf": [files, {"type": "null"}],
+        "allOf": [{"items": {"minLength": 1}}],
+    }
+    result = normalise_one(prop, ["/data/out/a"])
+    assert result.outputs == {"x": [f"{BASE}/a"]}
+    assert result.conformance == CONFORMANT
+
+
+def test_shared_branches_are_visited_once() -> None:
+    """Test that the number of ways to a branch doesn't matter for its search.
+
+    Here, there are 2^60 ways to the last definition. Only the search and the
+    collection of files are bounded: validation, which comes later, isn't.
+    """
+    defs: dict[str, Any] = {
+        str(i): {"allOf": [{"$ref": f"#/$defs/{i + 1}"}, {"$ref": f"#/$defs/{i + 1}"}]}
+        for i in range(60)
+    }
+    defs["60"] = {"allOf": [FILE, {"$ref": "#/$defs/0"}]}
+    resolver = outputs_module._resolver({"$defs": defs})
+    prop = {"$ref": "#/$defs/0"}
+    assert outputs_module._shape(prop, resolver)[0] == FILE
+    found: set[str] = set()
+    outputs_module._find_files(
+        "s3://b/x", outputs_module._applied([(prop, resolver)]), found
+    )
+    assert found == {"s3://b/x"}
+
+
+@pytest.mark.parametrize("annotation", [[], "x", None])
+def test_malformed_annotations_behind_references(annotation: Any) -> None:
+    """Test a file reference in a place that the meta-schema doesn't check.
+
+    Args:
+        annotation: The malformed ``x-ga4gh-file``.
+    """
+    context = outputs_module._Context(base=BASE, local="/data/out")
+    scope = ({"x-ga4gh-file": annotation}, None)
+    assert outputs_module._convert("/data/out/a", scope, context) == f"{BASE}/a"
+
+
+@pytest.mark.parametrize(
+    ("prop", "value", "unmatched"),
+    [
+        (FILE, f"{BASE}/a.txt", False),
+        ({"type": "array", "items": FILE}, ["a.txt"], False),
+        ({"additionalProperties": FILE}, {"k": "a.txt"}, False),
+        ({"properties": {"k": FILE}}, {"k": "a.txt", "n": 1}, False),
+        # Kept as they are, but still files
+        ({"prefixItems": [{}, FILE]}, ["x", f"{BASE}/a.txt"], False),
+        ({"prefixItems": [{}], "items": FILE}, ["x", f"{BASE}/a.txt"], False),
+        (
+            {"anyOf": [FILE, {"type": "array", "items": FILE}]},
+            f"{BASE}/a.txt",
+            False,
+        ),
+        (
+            {"anyOf": [{"properties": {"k": {}}}, {"additionalProperties": FILE}]},
+            {"k": f"{BASE}/a.txt"},
+            False,
+        ),
+        # The output is absent, as one of its files can't be converted
+        ({"type": "array", "items": FILE}, ["a.txt", "../b"], True),
+        # Texts
+        ({"type": "array", "items": {"type": "string"}}, [f"{BASE}/a.txt"], True),
+        ({"prefixItems": [{}, FILE]}, [f"{BASE}/a.txt"], True),
+        ({"properties": {"k": FILE}}, {"n": f"{BASE}/a.txt"}, True),
+        (True, f"{BASE}/a.txt", True),
+    ],
+)
+def test_only_file_references_find_listed_files(
+    prop: Any, value: Any, unmatched: bool
+) -> None:
+    """Test that only strings in the place of a file reference count.
+
+    Args:
+        prop: The schema of the output.
+        value: The reported value.
+        unmatched: Whether the listed file is reported as unmatched.
+    """
+    result = normalise_one(prop, value, files=["a.txt"])
+    assert result.unmatched_files == ([f"{BASE}/a.txt"] if unmatched else [])
 
 
 def test_tuples_and_boolean_schemas_keep_values() -> None:
