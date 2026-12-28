@@ -250,8 +250,10 @@ The host's API, for the page:
 `tests/test_form_host.py` tests the host (values to the run request, the
 error messages, the HTTP API, and the submission to a local fake WES),
 `tests/test_sheets.py` sample sheets (the rows to the file and the
-attachment), and `tests/js/form.test.mjs` the logic of the form (controls,
-hidden inputs, tables, values from the controls); see
+attachment), `tests/js/form.test.mjs` the logic of the form (controls,
+hidden inputs, tables, values from the controls), and
+`tests/js/tabs.test.mjs` and `tests/js/theme.test.mjs` the tabs and the
+colour scheme of the page; see
 [Development](../development.md#javascript-tests-nodejs).
 
 ## Known limits
