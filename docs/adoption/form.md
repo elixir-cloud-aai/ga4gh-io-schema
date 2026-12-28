@@ -147,7 +147,9 @@ or an unverified checksum for the state and the primary descriptor.
 | `form.js` | The logic of the form, without the DOM: the control of each input, hidden inputs, and how the text of a control becomes a value. |
 | `io-schema-form.js` | `<io-schema-form>`, a plain web component that renders the fields of `form.js` and emits the values. |
 | `index.html`, `app.js`, `form.css` | The page: fetches the schema, renders the form, sends the values to the host and shows the run request with its attachments, the run, or the errors. `form.css` is plain CSS with no external fonts or files, so the page works offline; each colour has a light and a dark value. |
-| `tabs.js` | The tabs of the page, Inputs (the form and the run request) and Outputs (a placeholder for now), with the keys of the ARIA tab pattern; the open tab is kept in the URL fragment (`#outputs`). |
+| `outputs.js` | The logic of the Outputs tab, without the DOM: the viewer of each output, the URLs that may be used, the limits, and how a table is read. |
+| `outputs-view.js` | Renders the [mock outputs](#mock-outputs) by their viewers, or as downloads. |
+| `tabs.js` | The tabs of the page, Inputs (the form and the run request) and Outputs (the mock outputs), with the keys of the ARIA tab pattern; the open tab is kept in the URL fragment (`#outputs`). |
 | `theme.js` | The colour scheme of the page: the system's, or light or dark as picked with the buttons in the header and kept in the browser's `localStorage`. Runs before the page is painted, so that it doesn't flash in the other scheme. |
 
 The steps of the [guide for portals and clients](portals.md#guide-for-portals-and-clients)
@@ -256,8 +258,8 @@ error messages, the HTTP API, and the submission to a local fake WES),
 `tests/test_mock_outputs.py` the mock outputs,
 `tests/test_sheets.py` sample sheets (the rows to the file and the
 attachment), `tests/js/form.test.mjs` the logic of the form (controls,
-hidden inputs, tables, values from the controls), and
-`tests/js/tabs.test.mjs` and `tests/js/theme.test.mjs` the tabs and the
+hidden inputs, tables, values from the controls),
+`tests/js/outputs.test.mjs` the viewers of the outputs, and `tests/js/tabs.test.mjs` and `tests/js/theme.test.mjs` the tabs and the
 colour scheme of the page; see
 [Development](../development.md#javascript-tests-nodejs).
 
@@ -297,6 +299,35 @@ outputs](../security.md#rendering-schemas-and-outputs) says:
   headers don't protect a page that reads a file and puts it into its own
   document: it still has to escape text and sandbox HTML.
 
+The Outputs tab shows the outputs of the object in the order of the schema,
+each with its title and description as text. A list of files, or files keyed
+by sample, has one entry per file, with the viewer of `items` or
+`additionalProperties`:
+
+| `x-ga4gh-ui-widget` | What the page shows | Accepted | At most |
+| --- | --- | --- | --- |
+| `table-viewer` | A table with the first record as its header, each cell set as text | `text/csv` (with quotes), `text/tab-separated-values` (without) | 1 MiB; the first 100 rows and 50 columns |
+| `html-viewer` | A frame with an empty `sandbox` attribute, which loads the file from the host with the policy above | `text/html` with that policy | 5 MiB |
+| `custom:image-viewer` | An image | `image/png`, `image/jpeg`; not SVG, which can hold scripts | 5 MiB |
+| None, or another | A download link | Any file | |
+
+- **Checks first:** the page checks the content type and the size that the
+  host sends before a viewer gets the file. A file that doesn't pass, or
+  is too large, gets a note and the download link. The host sets the content
+  type by the extension of the file (`.csv`, `.tsv`, `.html`, `.png`,
+  `.jpg`, `.jpeg` or `.txt`); all others are only bytes, for download.
+- **Only files on the host:** the page fetches and links a URL only if its
+  scheme is `http` or `https` and it is one of the host's own file URLs. Any
+  other value (for example, `javascript:` or the URL of another server) is
+  shown as text.
+- **Downloads** go through the host as attachments, never as a direct link.
+  Control characters and characters that change the direction of text are
+  replaced in the names that the page shows.
+- **A frame with a URL, not `srcdoc`:** a document in `srcdoc` inherits the
+  policy of the page (`default-src 'self'`), which blocks the inline styles
+  and `data:` images of a report. With the file URL, the report has its own,
+  stricter policy, and that of the page stays as it is.
+
 ## Known limits
 
 What the proof of concept leaves out, on purpose:
@@ -322,6 +353,16 @@ What the proof of concept leaves out, on purpose:
   state once and doesn't follow the run. The [end-to-end demo](demo.md)
   submits runs to Conquest from the command line (`conquest.py`), with the
   engine parameters that Conquest needs.
+- **Outputs are mock data only:** the Outputs tab never shows the outputs of
+  a run, also not of one sent from the page. For those, a client would get
+  the normalised outputs object from an [output
+  normaliser](../tools/outputs.md), and the files from the storage of the
+  run, through a proxy that does what the host does here.
+- **Simple viewers:** at most 20 values per output and the limits of the
+  table in [Mock outputs](#mock-outputs); a table can't be sorted or
+  searched; a frame has a fixed height; there is no viewer for text files;
+  directories and values that aren't files show as text; and hints behind
+  `allOf`, `anyOf` or `oneOf` aren't followed (such files are downloads).
 - **No checks of the workflow block of the default schema** (step 2 of
   the guide): only schemas picked in a TRS are checked. The
   engine binding comes from `x-ga4gh-workflow` only: a schema without a
@@ -342,7 +383,7 @@ What the proof of concept leaves out, on purpose:
 - **Tests:** the unit tests cover the host and the logic of the form
   (`form.js`). The rendering in a browser (`io-schema-form.js`, `app.js`) is
   covered by the [end-to-end test](prototype.md#test-it) only for the demo
-  workflow and sample sheets; the rest was checked by hand.
+  workflow, sample sheets and the mock outputs; the rest was checked by hand.
 - **Descriptions** with `"x-ga4gh-description-format": "markdown"` are shown
   as plain text, which the guide allows.
 - **Error messages:** the host looks for the message in every branch of the

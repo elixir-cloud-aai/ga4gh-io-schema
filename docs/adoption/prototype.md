@@ -60,14 +60,11 @@ screens, the run request is shown next to the form and stays in view
 while the form scrolls (under the form on narrow screens).
 
 Under the header and the banner, two tabs: **Inputs**, open by default,
-has everything of the steps below; **Outputs** is empty for now, apart
-from a note that the outputs it will show are mock data, not those of a
+has steps 2 to 5 below; **Outputs** has [step
+6](#6-look-at-the-outputs-mock-data), with mock outputs, not those of a
 run. The arrow keys, Home and End move between the tabs; the open tab is
 kept in the URL (`#outputs`), so that a reload or a link opens it again,
 and picking another workflow keeps it open.
-
-![The Outputs tab, open, with the note that its outputs will be mock
-data.](../assets/prototype/outputs.png)
 
 The buttons **System**, **Light** and **Dark** in the header set the colour
 scheme of the page. It follows the system until you pick light or dark; the
@@ -194,6 +191,35 @@ along as `workflow_attachment`, so that run also needs a WES that passes
 attachments to the engine; some servers drop them, for example, Conquest
 ([anuragxxd/conquest#21](https://github.com/anuragxxd/conquest/issues/21)).
 
+### 6. Look at the outputs (mock data)
+
+![The Outputs tab of "Little report": a report in a frame, a table, a plot
+and a download link for the log.](../assets/prototype/outputs.png)
+
+Pick "Little report 1.1.0 (SMK)" and open the tab **Outputs**. Nothing has
+run: the files are [mock outputs](testbed.md#mock-outputs), the same
+whatever you entered in the form, and a banner says so. The page shows each
+output with the title and the description of the schema, by its viewer hint
+(`x-ga4gh-ui-widget`):
+
+- `report` (`html-viewer`): the HTML report, in a sandboxed frame. Its last
+  line says "No script ran in this report.": a script in the file would
+  change it, but the frame runs none.
+- `summary` (`table-viewer`): the CSV file as a table. Markup in the cells,
+  for example, `<b>markup</b>`, shows as text.
+- `plot` (`custom:image-viewer`): the PNG image. The hint is a custom one
+  that this page knows; other clients offer a download.
+- `log`: a download link only, because the schema gives no viewer.
+
+Every file also has a download link. The other workflows have no mock
+outputs, and the tab says so.
+
+**What it shows:** the same schema that makes the form says how to present
+the results, and one client can do it safely for any workflow, by the rules
+of [Rendering schemas and
+outputs](../security.md#rendering-schemas-and-outputs). What the page
+accepts is in [Mock outputs](form.md#mock-outputs) of the form.
+
 ### Point it at a real TRS or WES
 
 Environment variables change the stack, without changing a file:
@@ -257,9 +283,8 @@ the second.
 ## What it doesn't do
 
 - **No outputs of runs:** it stops at the run request (or the run id and
-  state); it doesn't follow a run or show its outputs. The host serves [mock
-  outputs](testbed.md#mock-outputs) for one seeded workflow, which the page
-  doesn't show yet. The [end-to-end
+  state); it doesn't follow a run or show its outputs. The Outputs tab shows
+  [mock outputs](testbed.md#mock-outputs), which one seeded workflow has. The [end-to-end
   demo](demo.md) normalises the outputs of a run with the [output
   normaliser](../tools/outputs.md).
 - **Small workflows:** the stub serves the WDL demo and small seeded
@@ -279,8 +304,9 @@ CI's job "End-to-end test" starts the stack and runs
 `tests/test_prototype_e2e.py`, which takes the path above twice: over the
 host's HTTP API, as the page does, and in a browser (Chromium, driven by
 Playwright), as a user does; it also gets the run requests of the seeded
-workflows and the mock outputs, fills in the sample sheet as a table,
-switches the tabs and the colour scheme, and edits files of the checkout
+workflows and the mock outputs, looks at the outputs by their viewers (also
+with a hostile report, table and file name), fills in the sample sheet as a
+table, switches the tabs and the colour scheme, and edits files of the checkout
 while the stack runs (and restores them). Locally:
 
 ```bash

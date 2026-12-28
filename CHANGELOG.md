@@ -21,8 +21,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   page, the host's API or its output; `make demo` still sends nothing.
   (#151)
 - The demo page has two tabs under the header: Inputs, with the form and
-  the run request as before, and Outputs, empty for now apart from a note
-  that its outputs will be mock data. The tabs follow the ARIA tab pattern
+  the run request as before, and Outputs, for mock outputs (#162). The tabs follow the ARIA tab pattern
   (arrow keys, Home, End) and the open tab is kept in the URL fragment
   (`#outputs`). (#160)
 - The demo workflow has a table output, `read_counts`: the mapped and
@@ -72,13 +71,22 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   mock files and a normalised outputs object that stand in for a run; it is
   version `1.1.0` now. The host serves them from `examples/`
   (`--mock-outputs-dir`; `/api/outputs`, `/api/outputs/file`), only the files
-  that the object lists, sandboxed. The page doesn't show them yet. (#161)
+  that the object lists, sandboxed. (#161)
 - The demo page has buttons in its header for the colour scheme: System
   (the default), Light and Dark. The browser remembers a pick, which applies
   before the page is painted; where storage is blocked, it lasts until the
   page loads again. The page's colours need a browser with the CSS function
   `light-dark()` (Chrome 123, Firefox 120, Safari 17.5 or later). The
   package and the profile are unchanged. (#150)
+- The Outputs tab of the demo page shows the mock outputs of the picked
+  workflow by their viewer hints: a CSV or TSV file as a table, an HTML
+  report in a sandboxed frame, and a PNG or JPEG image
+  (`custom:image-viewer`). Files without a viewer, with one that the page
+  doesn't know, or that are of another type or too large, are downloads
+  through the host. Text, cells and file names are set as text, and only
+  files on the host are fetched or linked. The host gives `.jpg`, `.jpeg` and
+  `.tsv` files their media types. The outputs of real runs aren't shown. The
+  package and the profile are unchanged. (#162)
 
 ### Fixed
 
