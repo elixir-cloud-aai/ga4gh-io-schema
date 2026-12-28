@@ -302,6 +302,19 @@ def test_empty_cells_count_as_missing() -> None:
     assert errors == [{"pointer": "/input/0/sample", "message": "A value is required."}]
 
 
+def test_null_cells_count_as_missing() -> None:
+    """Test that ``null`` can't fill a required column, even if it is allowed."""
+    column = {"type": ["string", "null"]}
+    schema = sheet_schema({"a": column, "b": column}, items={"required": ["a"]})
+    _, _, errors = build(schema, {"sheet": [{"a": None, "b": "x"}]})
+    assert errors == [{"pointer": "/sheet/0/a", "message": "A value is required."}]
+    # In an optional column, it is an empty cell, whatever the column allows
+    schema = sheet_schema({"a": column, "b": {"type": "string"}})
+    _, attachments, errors = build(schema, {"sheet": [{"a": "x", "b": None}]})
+    assert errors == []
+    assert attachments[0].content == "a,b\r\nx,\r\n"
+
+
 @pytest.mark.parametrize(
     ("url", "message"),
     [

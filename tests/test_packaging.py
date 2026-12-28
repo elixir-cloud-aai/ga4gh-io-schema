@@ -696,21 +696,29 @@ def test_prototype_image_sets_the_modes_it_copies() -> None:
     assert not [args for name, args in instructions if "--chmod" in args]
 
 
-def test_prototype_stub_runs_as_the_user_of_make() -> None:
-    """Test that ``make demo`` runs the TRS stub as the user running it.
+def test_prototype_runs_as_the_user_of_make() -> None:
+    """Test that ``make demo`` runs the stub and the host as its user.
 
-    The stub reads ``examples/`` of the checkout from a bind mount, which
-    the image's unprivileged user can't read if only the owner of the
-    checkout can (#146). Without ``make``, the stub stays that user.
+    Both read ``examples/`` of the checkout from a read-only bind mount,
+    which the image's unprivileged user can't read if only the owner of the
+    checkout can (#146). Without ``make``, they stay that user.
     """
     compose = yaml.safe_load(
         (REPO_ROOT / "prototype" / "compose.yaml").read_text("utf-8")
     )
     makefile = (REPO_ROOT / "Makefile").read_text("utf-8")
 
-    assert compose["services"]["trs-stub"]["user"] == (
-        "${DEMO_UID:-65534}:${DEMO_GID:-65534}"
-    )
+    for name in ("trs-stub", "host"):
+        service = compose["services"][name]
+        assert service["user"] == "${DEMO_UID:-65534}:${DEMO_GID:-65534}"
+        assert service["volumes"] == [
+            {
+                "type": "bind",
+                "source": "../examples",
+                "target": "/app/examples",
+                "read_only": True,
+            }
+        ]
     assert "$(or $(SUDO_UID),0)" in makefile
     assert "$(or $(SUDO_GID),0)" in makefile
     assert re.search(r"^export .*\bDEMO_UID DEMO_GID\b", makefile, re.M)

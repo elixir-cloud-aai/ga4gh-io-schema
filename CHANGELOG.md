@@ -97,12 +97,26 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   can't run it. The page also shows why the host refuses a request as a
   whole (for example, over 1 MiB of values). The package and the profile
   are unchanged. (#157)
+- The seeded workflow "Little report" (Snakemake) declares and produces four
+  outputs (an HTML report, a CSV table, a PNG plot and a text log), and has
+  mock files and a normalised outputs object that stand in for a run; it is
+  version `1.1.0` now. The host serves them from `examples/`
+  (`--mock-outputs-dir`; `/api/outputs`, `/api/outputs/file`), only the files
+  that the object lists, sandboxed. The page doesn't show them yet. (#161)
 - The demo page has buttons in its header for the colour scheme: System
   (the default), Light and Dark. The browser remembers a pick, which applies
   before the page is painted; where storage is blocked, it lasts until the
   page loads again. The page's colours need a browser with the CSS function
   `light-dark()` (Chrome 123, Firefox 120, Safari 17.5 or later). The
   package and the profile are unchanged. (#150)
+
+### Changed
+
+- "Writing tabular files" says how clients check an empty cell: as a missing
+  member of the row. A clarification, not a requirement. The demo form now
+  treats `null` this way, too: as missing in a required column, instead of
+  writing an empty cell, and as an empty cell in an optional column, whatever
+  its type. (#197)
 
 ### Security
 

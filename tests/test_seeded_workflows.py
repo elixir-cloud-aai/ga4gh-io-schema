@@ -14,19 +14,24 @@ keeps the checksums current.
 import codecs
 import contextlib
 import csv
+import html
 import io
 import json
 import shutil
+import struct
 import threading
+import zlib
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import checksums
 import form_host
+import mock_outputs
 import pytest
 import trs_stub
 
+from ga4gh_io_schema.outputs import CONFORMANT, normalise_outputs
 from ga4gh_io_schema.patterns import ValuesValidator
 from ga4gh_io_schema.validator import validate_schema
 from ga4gh_io_schema.wes import build_run_request
@@ -381,3 +386,100 @@ def test_workflow_checks_the_rows_as_the_hint_does() -> None:
     assert "!hasHost(url)" in descriptor
     values = ", ".join(f"'{value}'" for value in columns["strandedness"]["enum"])
     assert f"[{values}]" in descriptor
+
+
+# The seeded workflow with mock outputs
+
+#: The directory of the seeded workflow with mock outputs.
+REPORT_WORKFLOW = WORKFLOWS / "report-snakemake"
+#: The mock files, which stand in for the output directory of a run.
+MOCK_FILES = REPORT_WORKFLOW / "mock-outputs"
+
+
+def test_report_declares_outputs_of_several_kinds() -> None:
+    """Test the media types and viewer hints of the declared outputs."""
+    schema = read_json(REPORT_WORKFLOW / "ga4gh-io.schema.json")
+    outputs = schema["properties"]["outputs"]["properties"]
+    kinds = {
+        name: (output["x-ga4gh-file"]["mediaType"], output.get("x-ga4gh-ui-widget"))
+        for name, output in outputs.items()
+    }
+    assert kinds == {
+        "report": ("text/html", "html-viewer"),
+        "summary": ("text/csv", "table-viewer"),
+        "plot": ("image/png", "custom:image-viewer"),
+        "log": ("text/plain", None),
+    }
+    descriptor = (REPORT_WORKFLOW / "Snakefile").read_text(encoding="utf-8")
+    for name, output in outputs.items():
+        assert output["title"] and output["description"], name
+        # A path without wildcards, which rule `all` asks for
+        assert f'        "{output["x-ga4gh-output-glob"]}",' in descriptor, name
+        served = mock_outputs.media_type(output["x-ga4gh-output-glob"])
+        assert served.split(";")[0] == output["x-ga4gh-file"]["mediaType"], name
+
+
+def test_mock_object_is_what_the_normaliser_gives() -> None:
+    """Test the mock object against the reference normaliser.
+
+    The mock files are the files that a WES lists for a completed run: the
+    normaliser finds each output by its glob, leaves no file over, and gives
+    the checked-in object, which conforms to ``outputs``.
+    """
+    files = [
+        path.relative_to(MOCK_FILES).as_posix()
+        for path in MOCK_FILES.rglob("*")
+        if path.is_file()
+    ]
+    result = normalise_outputs(
+        read_json(REPORT_WORKFLOW / "ga4gh-io.schema.json"),
+        {"state": "COMPLETE", "outputs": {}},
+        files=files,
+        output_dir=mock_outputs.BASE_URI,
+    )
+    assert result.conformance == CONFORMANT
+    assert not result.unmatched_files
+    assert result.outputs == read_json(REPORT_WORKFLOW / "mock-outputs.json")
+
+
+def test_mock_files_are_those_of_the_mock_values() -> None:
+    """Test that the mock files fit the values that they were made from.
+
+    No test runs Snakemake, so this compares the files with the values and
+    with each other: markup is kept in the table and the log, for clients to
+    escape, and escaped in the report, which has a script of its own, for
+    clients to sandbox, and the plot as a ``data:`` image.
+    """
+    schema = read_json(REPORT_WORKFLOW / "ga4gh-io.schema.json")
+    values = read_json(REPORT_WORKFLOW / "mock-values.json")
+    ValuesValidator(schema["properties"]["inputs"]).validate(values)
+    results = MOCK_FILES / "results"
+
+    text = (results / "summary.csv").read_text(encoding="utf-8")
+    header, *rows = csv.reader(io.StringIO(text, newline=""))
+    assert header == ["word", "count"]
+    words = [word.strip(".,;:!?") for word in values["notes"].split()]
+    assert {word: int(count) for word, count in rows} == {
+        word: words.count(word) for word in words
+    }
+    assert ["<b>markup</b>", "2"] in rows
+
+    log = (results / "log.txt").read_text(encoding="utf-8")
+    assert values["notes"] in log
+
+    plot = (results / "plot.png").read_bytes()
+    assert plot.startswith(b"\x89PNG\r\n\x1a\n")
+    width, height = struct.unpack(">II", plot[16:24])
+    (length,) = struct.unpack(">I", plot[33:37])
+    assert plot[37:41] == b"IDAT"
+    pixels = zlib.decompress(plot[41 : 41 + length])
+    assert len(pixels) == height * (1 + 3 * width)
+    assert bytes.fromhex(values["colour"][1:]) in pixels
+
+    report = (results / "report.html").read_text(encoding="utf-8")
+    for name in ("title", "notes"):
+        assert html.escape(values[name]) in report
+        assert values[name] not in report
+    image = codecs.encode(plot, "base64").decode("ascii").replace("\n", "")
+    assert f'src="data:image/png;base64,{image}"' in report
+    assert report.count("<script>") == 1
