@@ -68,6 +68,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   whole (for example, over 1 MiB of values). The package and the profile
   are unchanged. (#157)
 
+### Security
+
+- The `snakemake` extra requires PyYAML 6.0.5 or later. `convert snakemake`
+  reads YAML schemas with it, and earlier versions take time quadratic in
+  the length of a sexagesimal integer (CVE-2026-142207; about 16 s for
+  400 kB). To upgrade an installation, install the extra again. (#190)
+
 ### Fixed
 
 - The live demo works from a clone made with a strict umask (e.g., 077),
