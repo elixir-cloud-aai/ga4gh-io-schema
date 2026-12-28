@@ -161,6 +161,28 @@ def test_files_cannot_run_in_the_origin_of_the_page(path: str, media_type: str) 
             assert bool(body) == (method == "GET")
 
 
+@pytest.mark.parametrize(
+    ("name", "media_type"),
+    [
+        ("plot.jpg", "image/jpeg"),
+        ("plot.JPEG", "image/jpeg"),
+        ("counts.tsv", "text/tab-separated-values; charset=utf-8"),
+        # Can hold scripts: only bytes, which no viewer of the page takes
+        ("plot.svg", "application/octet-stream"),
+        ("page.xhtml", "application/octet-stream"),
+        ("no-extension", "application/octet-stream"),
+    ],
+)
+def test_media_types_that_the_viewers_check(name: str, media_type: str) -> None:
+    """Test the media types by which the page picks or refuses a viewer.
+
+    Args:
+        name: The name of a file.
+        media_type: Its media type.
+    """
+    assert mock_outputs.media_type(f"results/{name}") == media_type
+
+
 def test_only_get_and_head() -> None:
     """Test that HEAD gives the headers of GET, and other methods nothing."""
     path = file_path("results/report.html")

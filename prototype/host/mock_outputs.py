@@ -32,7 +32,10 @@ FILES_NAME = "mock-outputs"
 MEDIA_TYPES = {
     ".csv": "text/csv; charset=utf-8",
     ".html": "text/html; charset=utf-8",
+    ".jpeg": "image/jpeg",
+    ".jpg": "image/jpeg",
     ".png": "image/png",
+    ".tsv": "text/tab-separated-values; charset=utf-8",
     ".txt": "text/plain; charset=utf-8",
 }
 OTHER_MEDIA_TYPE = "application/octet-stream"
