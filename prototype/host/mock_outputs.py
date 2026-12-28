@@ -14,11 +14,12 @@ again on each request, so that edits show without a restart.
 """
 
 import json
+import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlencode
 
 #: What the URIs of the object start with: the output directory of the made-up
 #: run, which ``mock-outputs/`` stands in for.
@@ -44,8 +45,79 @@ FILE_POLICY = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inl
 _FORBIDDEN = re.compile(r"[\x00-\x1f\x7f-\x9f\\/]")
 _BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 
-#: Tool id, version id and descriptor type of a workflow.
+#: What reading mock outputs can raise: files that can't be read or aren't
+#: valid, or JSON nested too deeply.
+FAILURES = (OSError, ValueError, RecursionError)
+
+#: Tool id, version id and descriptor type of a workflow, and their names in
+#: the query of a request.
 Key = tuple[str, str, str]
+KEY_NAMES = ("tool", "version", "type")
+
+
+def describe(root: Path | None, schema: dict[str, Any], file_url: str) -> Any:
+    """Describe the outputs of a workflow and its mock outputs, for the page.
+
+    Args:
+        root: The directory whose subdirectories are workflows, if any.
+        schema: The IO schema of the workflow, valid against the profile.
+        file_url: The URL that serves files (see :func:`find_file`), without
+            a query.
+
+    Returns:
+        ``outputs`` of the schema, and ``mock_outputs``, the normalised
+        outputs object with URLs that serve the files; each is ``None`` if
+        there is none.
+
+    Raises:
+        OSError, ValueError, RecursionError: If the mock outputs can't be read
+            or aren't valid (:data:`FAILURES`).
+    """
+    key = workflow_key(schema)
+    found = None if root is None or key is None else load_object(root, key)
+    outputs = None
+    if key is not None and found is not None:
+        ids = dict(zip(KEY_NAMES, key, strict=True))
+        outputs = with_urls(
+            found[1], lambda path: f"{file_url}?{urlencode({**ids, 'path': path})}"
+        )
+    return {
+        "outputs": schema.get("properties", {}).get("outputs"),
+        "mock_outputs": outputs,
+    }
+
+
+def find_file(
+    root: Path | None, query: Mapping[str, str]
+) -> tuple[str, bytes, dict[str, str]] | None:
+    """Find the file that a request names, if the mock outputs list it.
+
+    Args:
+        root: The directory whose subdirectories are workflows, if any.
+        query: The query of the request: ``tool``, ``version`` and ``type`` of
+            the workflow, the ``path`` of the file and, to get it as an
+            attachment, ``download`` with the value ``1``.
+
+    Returns:
+        The media type, the content and further headers of the response, or
+        ``None`` if no such file is listed. Files are untrusted: all have
+        :data:`FILE_POLICY`.
+
+    Raises:
+        OSError, ValueError, RecursionError: If the mock outputs can't be read
+            or aren't valid (:data:`FAILURES`).
+    """
+    if root is None or not set(KEY_NAMES) <= query.keys():
+        return None
+    path = query.get("path", "")
+    key = (query["tool"], query["version"], query["type"])
+    content = read_file(root, key, path)
+    if content is None:
+        return None
+    headers = {"Content-Security-Policy": FILE_POLICY}
+    if query.get("download") == "1":
+        headers["Content-Disposition"] = attachment(path)
+    return media_type(path), content, headers
 
 
 def workflow_key(schema: Any) -> Key | None:
@@ -88,7 +160,7 @@ def load_object(root: Path, key: Key) -> tuple[Path, Any] | None:
     for directory in sorted(root.iterdir()):
         try:
             schema = _read_json(root, directory / SCHEMA_NAME)
-        except (OSError, ValueError, RecursionError):
+        except FAILURES:
             continue  # Not a workflow, or a broken one, which the TRS stub reports
         if workflow_key(schema) == key:
             try:
@@ -241,6 +313,7 @@ def _read(root: Path, path: Path) -> bytes:
         OSError: If the file can't be read.
     """
     real = root.resolve() / path.relative_to(root)
-    if real.resolve() != real or not real.is_file():
+    # Not Path.resolve(), which fails for a link to itself before Python 3.13
+    if os.path.realpath(real) != str(real) or not real.is_file():
         raise FileNotFoundError(f"No such file: {path}")
     return real.read_bytes()

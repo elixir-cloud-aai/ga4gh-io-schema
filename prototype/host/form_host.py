@@ -1376,67 +1376,35 @@ class FormHandler(BaseHTTPRequestHandler):
         return self.server.schema, self.server.workflow_url
 
     def _mock_outputs(self) -> None:
-        """Serve the ``outputs`` of a workflow and its mock outputs.
+        """Serve the outputs of a workflow and its mock outputs.
 
-        The workflow is picked as for ``/api/schema``. ``outputs`` is that of
-        its IO schema, and ``mock_outputs`` the normalised outputs object of
-        a made-up run, with the URLs of the files on this host; each is
-        ``null`` if there is none.
+        The workflow is picked as for ``/api/schema``; the body is that of
+        :func:`mock_outputs.describe`, with the files at ``/api/outputs/file``.
         """
         selected = self._selected()
         if selected is None:
             return
-        schema = selected[0]
         root = self.server.mock_outputs_dir
-        key = mock_outputs.workflow_key(schema)
-        outputs = None
-        if root is not None and key is not None:
-            query = dict(zip(("tool", "version", "type"), key, strict=True))
-            base = f"http://{self.headers.get('Host')}/api/outputs/file"
-
-            def url(path: str) -> str:
-                return f"{base}?{urllib.parse.urlencode({**query, 'path': path})}"
-
-            try:
-                found = mock_outputs.load_object(root, key)
-                if found is not None:
-                    outputs = mock_outputs.with_urls(found[1], url)
-            except (OSError, ValueError, RecursionError) as exc:
-                self._mock_failure(exc)
-                return
-        body = {
-            "outputs": schema.get("properties", {}).get("outputs"),
-            "mock_outputs": outputs,
-        }
+        file_url = f"http://{self.headers.get('Host')}/api/outputs/file"
+        try:
+            body = mock_outputs.describe(root, selected[0], file_url)
+        except mock_outputs.FAILURES as exc:
+            self._mock_failure(exc)
+            return
         self._send_json(HTTPStatus.OK, body)
 
     def _mock_file(self) -> None:
-        """Serve a file that the mock outputs of a workflow list.
-
-        The query names the workflow (``tool``, ``version`` and ``type``) and
-        the ``path`` of the file; with ``download=1``, the file is sent as an
-        attachment. Files are untrusted: whatever their type, the browser
-        doesn't guess another one, and a file opened on its own is sandboxed.
-        """
-        parts = urllib.parse.urlsplit(self.path)
-        query = dict(urllib.parse.parse_qsl(parts.query))
-        root = self.server.mock_outputs_dir
-        content = None
-        path = query.get("path", "")
-        if root is not None and {"tool", "version", "type"} <= query.keys():
-            key = (query["tool"], query["version"], query["type"])
-            try:
-                content = mock_outputs.read_file(root, key, path)
-            except (OSError, ValueError, RecursionError) as exc:
-                self._mock_failure(exc)
-                return
-        if content is None:
+        """Serve a listed mock output file (see :func:`mock_outputs.find_file`)."""
+        query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
+        try:
+            found = mock_outputs.find_file(self.server.mock_outputs_dir, query)
+        except mock_outputs.FAILURES as exc:
+            self._mock_failure(exc)
+            return
+        if found is None:
             self._send_json(HTTPStatus.NOT_FOUND, {"msg": "Not found"})
             return
-        headers = {"Content-Security-Policy": mock_outputs.FILE_POLICY}
-        if query.get("download") == "1":
-            headers["Content-Disposition"] = mock_outputs.attachment(path)
-        self._send(HTTPStatus.OK, mock_outputs.media_type(path), content, headers)
+        self._send(HTTPStatus.OK, *found)
 
     def _mock_failure(self, exc: Exception) -> None:
         """Send the error of mock outputs that can't be read.

@@ -13,7 +13,6 @@ import contextlib
 import http.client
 import json
 import shutil
-import threading
 import urllib.parse
 from collections.abc import Iterator
 from pathlib import Path
@@ -22,12 +21,15 @@ from typing import Any
 import form_host
 import mock_outputs
 import pytest
+import test_form_host
+
+from ga4gh_io_schema.outputs import normalise_outputs
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / "examples" / "workflows" / "report-snakemake"
 SCHEMA = json.loads((WORKFLOW / "ga4gh-io.schema.json").read_text(encoding="utf-8"))
 #: The query that names the workflow.
-IDS = {"tool": "io-schema-report", "version": "1.0.0", "type": "SMK"}
+IDS = {"tool": "io-schema-report", "version": "1.1.0", "type": "SMK"}
 API = "/api/outputs"
 FILE = "/api/outputs/file"
 #: The listed files, by output, with their media types.
@@ -55,24 +57,18 @@ def workflow(tmp_path: Path) -> Path:
 
 
 @contextlib.contextmanager
-def serve(root: Path | None, schema: dict[str, Any] = SCHEMA) -> Iterator[int]:
+def serve(root: Path | None, schema: dict[str, Any] | None = SCHEMA) -> Iterator[int]:
     """Run a host on a free port.
 
     Args:
         root: The directory of workflows with mock outputs, if any.
-        schema: The default IO schema.
+        schema: The default IO schema, if any.
 
     Yields:
         The port.
     """
-    server = form_host.FormHost(("127.0.0.1", 0), schema, mock_outputs_dir=root)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield server.server_address[1]
-    finally:
-        server.shutdown()
-        server.server_close()
+    with test_form_host.serve(schema, mock_outputs_dir=root) as url:
+        yield int(url.rsplit(":", 1)[1])
 
 
 def ask(
@@ -158,9 +154,11 @@ def test_files_cannot_run_in_the_origin_of_the_page(path: str, media_type: str) 
         name = path.removeprefix("results/")
         assert headers["Content-Disposition"] == f"attachment; filename*=UTF-8''{name}"
         assert headers["Content-Security-Policy"].startswith("sandbox;")
-        # The policy of the page stays as it is
-        _, headers, _ = ask(port, "/")
-        assert headers["Content-Security-Policy"] == "default-src 'self'"
+        # The policy of the page stays as it is, also for HEAD
+        for method in ("GET", "HEAD"):
+            _, headers, body = ask(port, "/", method)
+            assert headers["Content-Security-Policy"] == "default-src 'self'"
+            assert bool(body) == (method == "GET")
 
 
 def test_only_get_and_head() -> None:
@@ -237,7 +235,16 @@ def test_listed_paths_are_checked(workflow: Path, rest: str) -> None:
         workflow: The workflow.
         rest: What follows the output directory in the listed URI.
     """
-    list_files(workflow, mock_outputs.BASE_URI + rest)
+    uri = mock_outputs.BASE_URI + rest
+    # The reference normaliser skips the same URIs in a listing
+    result = normalise_outputs(
+        SCHEMA,
+        {"state": "COMPLETE", "outputs": {}},
+        files=[uri],
+        output_dir=mock_outputs.BASE_URI,
+    )
+    assert len(result.skipped_files) == 1
+    list_files(workflow, uri)
     with serve(workflow.parent) as port:
         paths = (API, file_path(rest), file_path("../Snakefile"))
         for path in paths:
@@ -285,6 +292,19 @@ def test_links_are_not_followed(workflow: Path, tmp_path: Path, linked: str) -> 
     path.rename(outside)
     path.symlink_to(outside)
     with serve(workflow.parent) as port:
+        assert ask(port, file_path("results/log.txt"))[0] == 404
+
+
+def test_links_to_themselves_lead_nowhere(workflow: Path) -> None:
+    """Test a loop: resolving one is a ``RuntimeError`` before Python 3.13."""
+    broken = workflow.parent / "a-broken-one"
+    broken.mkdir()
+    (broken / "ga4gh-io.schema.json").symlink_to("ga4gh-io.schema.json")
+    log = workflow / "mock-outputs" / "results" / "log.txt"
+    log.unlink()
+    log.symlink_to(log.name)
+    with serve(workflow.parent) as port:
+        assert ask(port, file_path("results/summary.csv"))[0] == 200
         assert ask(port, file_path("results/log.txt"))[0] == 404
 
 
@@ -338,18 +358,29 @@ def test_workflows_without_mock_outputs(workflow: Path) -> None:
         assert json.loads(ask(port, API)[2])["mock_outputs"] is None
 
 
-def test_workflow_that_cannot_be_loaded(workflow: Path) -> None:
-    """Test that no pick without a default schema is the error of the schema."""
-    server = form_host.FormHost(
-        ("127.0.0.1", 0), None, mock_outputs_dir=workflow.parent
-    )
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        assert ask(server.server_address[1], API)[0] == 404
-    finally:
-        server.shutdown()
-        server.server_close()
+def test_no_pick_without_a_default_schema() -> None:
+    """Test that a request that picks no workflow gets the error of the schema."""
+    with serve(WORKFLOW.parent, None) as port:
+        assert ask(port, API)[0] == 404
+
+
+def test_main_takes_the_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test that ``main`` passes the option to the host, which has no default.
+
+    Args:
+        monkeypatch: Pytest's monkeypatch fixture.
+    """
+    directories: list[Path | None] = []
+
+    def interrupt(self: form_host.FormHost) -> None:
+        directories.append(self.mock_outputs_dir)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(form_host.FormHost, "serve_forever", interrupt)
+    argv = ["--port", "0", "--trs-url", "http://trs/ga4gh/trs/v2"]
+    assert form_host.main(argv) == 0
+    assert form_host.main([*argv, "--mock-outputs-dir", "some/workflows"]) == 0
+    assert directories == [None, Path("some/workflows")]
 
 
 def test_ids_of_a_schema() -> None:
