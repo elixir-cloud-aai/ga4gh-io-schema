@@ -15,6 +15,8 @@
   const KEY = "ga4gh-io-schema-demo.color-scheme";
   const root = document.documentElement;
   let buttons = [];
+  // Whether the last pick couldn't be stored: the page is ahead of the storage
+  let unsaved = false;
 
   // Shows the page in a scheme; anything but light and dark is the system's
   function apply(scheme) {
@@ -40,11 +42,13 @@
 
   function pick(scheme) {
     apply(scheme);
+    unsaved = false;
     try {
       if (scheme === "system") localStorage.removeItem(KEY);
       else localStorage.setItem(KEY, scheme);
     } catch {
       // Not remembered: storage is blocked or full
+      unsaved = true;
     }
   }
 
@@ -70,6 +74,6 @@
     if (event.key === KEY || event.key === null) applyStored();
   });
   addEventListener("pageshow", (event) => {
-    if (event.persisted) applyStored();
+    if (event.persisted && !unsaved) applyStored();
   });
 })();

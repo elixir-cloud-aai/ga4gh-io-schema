@@ -675,8 +675,10 @@ def test_scheme_follows_the_system_unless_picked() -> None:
     for scheme in ("light", "dark"):
         rule = _rule(f':root[data-theme="{scheme}"]')
         assert rule.strip() == f"color-scheme: {scheme};"
-    # The tokens are in one place: no second set for the dark mode
+    # Dark text colours would be pale on paper
     css = FORM_CSS.read_text(encoding="utf-8")
+    assert "@media print {\n  :root[data-theme] {\n    color-scheme: light;" in css
+    # The tokens are in one place: no second set for the dark mode
     assert "@media (prefers-color-scheme" not in css
 
 
@@ -690,6 +692,10 @@ def test_scheme_buttons_use_the_checked_colours() -> None:
     pressed = _rule('.scheme button[aria-pressed="true"]')
     assert "background: var(--masthead-fg);" in pressed
     assert "color: var(--masthead-bg);" in pressed
+    # In the default colour or outside, the ring is lost on a filled button
+    ring = _rule(".scheme button:focus-visible")
+    assert "outline-color: currentcolor;" in ring
+    assert "outline-offset: -5px;" in ring
 
 
 def test_scheme_applies_before_the_first_paint() -> None:

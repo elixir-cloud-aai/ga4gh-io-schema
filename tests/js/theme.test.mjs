@@ -148,12 +148,17 @@ describe("without storage", () => {
     });
   }
 
-  test("blocked: a page from the back/forward cache keeps its choice", () => {
-    const page = load(BLOCKED);
-    page.click("dark");
-    page.window.fire("pageshow", { persisted: true });
-    assert.equal(page.theme(), "dark");
-  });
+  for (const [name, storage] of [
+    ["blocked", BLOCKED],
+    ["full", { value: full }],
+  ]) {
+    test(`${name}: a page from the back/forward cache keeps its choice`, () => {
+      const page = load(storage);
+      page.click("dark");
+      page.window.fire("pageshow", { persisted: true });
+      assert.equal(page.theme(), "dark");
+    });
+  }
 });
 
 describe("a choice made on another page", () => {

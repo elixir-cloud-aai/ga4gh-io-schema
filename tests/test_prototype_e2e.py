@@ -311,6 +311,10 @@ def test_user_switches_the_colour_scheme(
             assert pressed() == [other_name]
             assert page.evaluate(background) == other
             assert page.evaluate(native) == other_name.lower()
+            # On paper, a picked scheme is always light
+            page.emulate_media(media="print")
+            assert page.evaluate(background) == LIGHT
+            page.emulate_media(media="screen")
             # Picking a workflow loads the page again, in the picked scheme
             page.select_option("#workflow", label="Greetings 1.0.0 (NFL)")
             page.wait_for_selector("#title:has-text('Greetings')")

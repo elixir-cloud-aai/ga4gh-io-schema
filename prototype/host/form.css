@@ -61,6 +61,13 @@ the one of the two.
   color-scheme: dark;
 }
 
+/* Browsers print without backgrounds: dark mode's text would be pale */
+@media print {
+  :root[data-theme] {
+    color-scheme: light;
+  }
+}
+
 /* Elements that the scripts hide stay hidden, whatever their display */
 [hidden] {
   display: none !important;
