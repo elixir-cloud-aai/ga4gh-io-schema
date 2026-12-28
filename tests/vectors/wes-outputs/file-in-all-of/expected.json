@@ -1,0 +1,12 @@
+{
+  "description": "File references behind allOf, a common way to add a title to a shared definition: if exactly one of the branches gives the value a shape (a file reference, or an array or object of them), the value is converted by it, also through $ref and nested allOf. A branch that only adds a constraint doesn't count.",
+  "conformance": "conformant",
+  "outputs": {
+    "report": "s3://example-bucket/runs/run-20/report.html",
+    "reads": [
+      "s3://example-bucket/runs/run-20/s1.bam",
+      "s3://example-bucket/runs/run-20/s%202.bam"
+    ],
+    "log": "s3://example-bucket/runs/run-20/run.log"
+  }
+}

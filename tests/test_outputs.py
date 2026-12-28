@@ -331,6 +331,102 @@ def test_follow_stops_at_cycles_and_unresolvable_references(
     assert outputs_module._follow({"$ref": "#/$defs/a"}, resolver)[0] is True
 
 
+def normalise_one(
+    prop: Any, value: Any, defs: dict[str, Any] | None = None, **options: Any
+) -> NormalisedOutputs:
+    """Normalise a run with one output, ``x``, that the engine reports by name.
+
+    Args:
+        prop: Its schema.
+        value: The reported value.
+        defs: The ``$defs`` of the IO schema.
+        **options: Further options of the normaliser.
+
+    Returns:
+        The result.
+    """
+    schema = copy.deepcopy(WORKFLOW)
+    schema["properties"]["outputs"] = {"type": "object", "properties": {"x": prop}}
+    schema["$defs"] = defs or {}
+    log = {"state": "COMPLETE", "outputs": {"x": value}}
+    return normalise_outputs(schema, log, BASE, "/data/out", **options)
+
+
+FILE = {"type": "string", "x-ga4gh-file": {"kind": "file"}}
+
+
+@pytest.mark.parametrize(
+    "prop",
+    [
+        {"allOf": [{"$ref": "#/$defs/file"}, {"$ref": "#/$defs/file"}]},
+        {"allOf": [{"pattern": "html$"}, {"anyOf": [FILE, {"type": "null"}]}]},
+        {"oneOf": [{"type": "null"}, {"allOf": [FILE]}]},
+        {"allOf": [FILE, True, {"$ref": "#/$defs/plain"}]},
+        {"allOf": [FILE], "anyOf": [{"minLength": 1}, {"pattern": "^s3"}]},
+    ],
+)
+def test_one_shape_among_branches(prop: dict[str, Any]) -> None:
+    """Test that a file is found behind ``allOf``, combined with others.
+
+    Args:
+        prop: The schema of the output.
+    """
+    defs = {"file": FILE, "plain": {"title": "Plain"}}
+    result = normalise_one(prop, "/data/out/r.html", defs)
+    assert result.outputs == {"x": f"{BASE}/r.html"}
+    assert result.conformance == CONFORMANT
+
+
+def test_several_shapes_among_branches_keep_values() -> None:
+    """Test that a value is kept if several branches could give its shape."""
+    other = {"type": "string", "x-ga4gh-file": {"kind": "directory"}}
+    result = normalise_one({"allOf": [FILE, other]}, "/data/out/r.html")
+    assert result.outputs == {"x": "/data/out/r.html"}
+    assert result.conformance == NON_CONFORMANT
+
+
+def test_shared_branches_are_visited_once() -> None:
+    """Test that the number of ways to a branch doesn't matter.
+
+    Here, there are 2^60 ways to the last definition, in a schema that may
+    come from anywhere. The first one closes a cycle.
+    """
+    defs: dict[str, Any] = {
+        str(i): {"allOf": [{"$ref": f"#/$defs/{i + 1}"}, {"$ref": f"#/$defs/{i + 1}"}]}
+        for i in range(60)
+    }
+    defs["60"] = {"allOf": [FILE, {"$ref": "#/$defs/0"}]}
+    schema = {"$id": "https://example.org/s", "$defs": defs}
+    resolver = outputs_module._resolver(schema)
+    assert outputs_module._shape({"$ref": "#/$defs/0"}, resolver)[0] == FILE
+
+
+@pytest.mark.parametrize(
+    ("prop", "value", "unmatched"),
+    [
+        (FILE, f"{BASE}/a.txt", []),
+        ({"type": "array", "items": FILE}, ["a.txt"], []),
+        # The output is absent, as one of its files can't be converted
+        ({"type": "array", "items": FILE}, ["a.txt", "../b"], ["a.txt"]),
+        ({"type": "array", "items": {"type": "string"}}, [f"{BASE}/a.txt"], ["a.txt"]),
+        # Tuples are kept as they are, not converted
+        ({"type": "array", "prefixItems": [FILE]}, [f"{BASE}/a.txt"], ["a.txt"]),
+    ],
+)
+def test_unmatched_files_ignore_other_strings(
+    prop: dict[str, Any], value: Any, unmatched: list[str]
+) -> None:
+    """Test that only converted file references find a listed file.
+
+    Args:
+        prop: The schema of the output.
+        value: The reported value.
+        unmatched: The listed files that no output found.
+    """
+    result = normalise_one(prop, value, files=["a.txt"])
+    assert result.unmatched_files == [f"{BASE}/{name}" for name in unmatched]
+
+
 def test_tuples_and_boolean_schemas_keep_values() -> None:
     """Test that tuples and values of boolean schemas are kept as they are."""
     schema = copy.deepcopy(WORKFLOW)

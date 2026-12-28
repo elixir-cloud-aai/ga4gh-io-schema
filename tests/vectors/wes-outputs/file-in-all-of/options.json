@@ -1,0 +1,4 @@
+{
+  "outputDir": "s3://example-bucket/runs/run-20",
+  "localDir": "/data/runs/run-20/out"
+}

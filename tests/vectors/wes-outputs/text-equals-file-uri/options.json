@@ -1,0 +1,7 @@
+{
+  "outputDir": "s3://example-bucket/runs/run-20",
+  "files": [
+    "log.txt",
+    "report.html"
+  ]
+}

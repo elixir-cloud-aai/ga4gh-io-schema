@@ -70,6 +70,22 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The reference output normaliser (`normalise_outputs()` and
+  `ga4gh-io-schema outputs`) handles three cases that it got wrong. Each has
+  a new test vector in `tests/vectors/wes-outputs/`, which other normalisers
+  have to follow; the results of the existing vectors don't change. (#178)
+  - Values behind `allOf` are converted if exactly one of the branches gives
+    them a shape, for example a file reference in `$defs` with a `title` next
+    to `allOf`. Before, a local path was kept, and the run was
+    non-conformant (`file-in-all-of`).
+  - A directory output can be the output directory itself; before, it was
+    reported as unconverted (`output-dir-as-directory`).
+  - Only file references find a listed file. Before, any text output that
+    equals the URI of a listed file removed it from `unmatchedFiles`
+    (`text-equals-file-uri`).
+- The conformance suite has a case for an existing rule of the meta-schema:
+  `x-ga4gh-output-glob` can't be next to a `$ref` to a file reference
+  (`output-glob-behind-reference`). (#178)
 - The live demo works from a clone made with a strict umask (e.g., 077),
   whose files only their owner can read: the prototype's image makes the
   files that it copies readable for its unprivileged user, and `make demo`

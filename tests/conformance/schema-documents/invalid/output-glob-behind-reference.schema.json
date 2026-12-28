@@ -1,0 +1,29 @@
+{
+  "$schema": "https://raw.githubusercontent.com/elixir-cloud-aai/ga4gh-io-schema/main/schemas/ga4gh-io-profile.schema.json",
+  "$id": "https://example.org/schemas/invalid/output-glob-behind-reference",
+  "title": "Invalid: output-glob-behind-reference",
+  "description": "An output glob is next to a reference to a file reference, not on the file reference itself.",
+  "type": "object",
+  "properties": {
+    "inputs": {
+      "type": "object"
+    },
+    "outputs": {
+      "type": "object",
+      "properties": {
+        "report": {
+          "$ref": "#/$defs/file",
+          "x-ga4gh-output-glob": "results/*.html"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "file": {
+      "type": "string",
+      "x-ga4gh-file": {
+        "kind": "file"
+      }
+    }
+  }
+}

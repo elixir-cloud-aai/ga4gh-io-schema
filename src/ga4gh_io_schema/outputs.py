@@ -60,8 +60,11 @@ _BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _DOCUMENT_URI = "urn:ga4gh-io-schema:document"
 # Most references followed in a row, against reference cycles
 _MAX_REFS = 32
-# Keywords that give a schema a shape that values are converted by
-_SHAPE = frozenset({"x-ga4gh-file", "items", "properties", "additionalProperties"})
+# Keywords that give a schema a shape that values are converted by, or kept
+# as they are (`prefixItems`)
+_SHAPE = frozenset(
+    {"x-ga4gh-file", "items", "prefixItems", "properties", "additionalProperties"}
+)
 
 
 class NormalisationError(ValueError):
@@ -255,18 +258,20 @@ def normalise_outputs(
 
     checked = _check_listing(listing, base, result.skipped_files)
     covered: set[tuple[str, ...]] = set()
+    # URIs that file references reported by name were given
+    found: set[str] = set()
     engine_names = _engine_names(schema, properties)
     for name, prop in properties.items():
         engine_name = engine_names[name]
         if engine_name in named:
-            _take_named(name, prop, named[engine_name], resolver, context, result)
+            value = named[engine_name]
+            _take_named(name, prop, value, resolver, context, result, found)
         elif isinstance(prop, dict) and "x-ga4gh-output-glob" in prop:
             _take_glob(name, prop, checked, context, result, covered)
 
     for engine_name, value in named.items():
         if engine_name not in engine_names.values():
             result.undeclared[engine_name] = value
-    found = set(_strings(result.outputs))
     result.unmatched_files = sorted(
         uri
         for uri in (_build_uri(base, s) for s in checked if s not in covered)
@@ -631,6 +636,7 @@ def _take_named(
     resolver: "Resolver[Any]",
     context: _Context,
     result: NormalisedOutputs,
+    found: set[str],
 ) -> None:
     """Add an output that the engine reports by name.
 
@@ -641,11 +647,16 @@ def _take_named(
         resolver: Resolver of the references of the IO schema.
         context: Options for turning paths into URIs.
         result: The result to add to.
+        found: Set of the URIs of file references, updated.
     """
     if value is None:
         return
+    uris: list[str] = []
     try:
-        result.outputs[name] = _convert(value, prop, resolver, context)
+        result.outputs[name] = _convert(value, prop, resolver, context, uris)
+        # Not those of an output that is absent because one of its values
+        # can't be converted
+        found.update(uris)
     except _Unconvertible as exc:
         result.unconverted.append(
             UnconvertedOutput(output=name, value=value, reason=str(exc))
@@ -653,14 +664,18 @@ def _take_named(
 
 
 def _convert(
-    value: Any, schema: Any, resolver: "Resolver[Any]", context: _Context
+    value: Any,
+    schema: Any,
+    resolver: "Resolver[Any]",
+    context: _Context,
+    uris: list[str],
 ) -> Any:
     """Convert a reported value into the shape of its schema.
 
     File references become URIs (the ``location`` of CWL ``File`` and
     ``Directory`` objects, paths under the output directory as URIs);
-    arrays, records, objects of files, and ``anyOf`` or ``oneOf`` with one
-    branch besides ``{"type": "null"}`` are converted item by item. ``null``
+    arrays, records, objects of files, and schemas whose shape comes from one
+    branch (see :func:`_shape`) are converted item by item. ``null``
     items of arrays are left out; ``null`` values in objects are kept (they
     are allowed where the schema says so, e.g., an optional member of a WDL
     struct). Other values are kept as they are, also if they don't fit the
@@ -671,6 +686,7 @@ def _convert(
         schema: Its schema.
         resolver: Resolver of the references of the IO schema.
         context: Options for turning paths into URIs.
+        uris: List that the values of file references are appended to.
 
     Returns:
         The converted value.
@@ -678,18 +694,18 @@ def _convert(
     Raises:
         _Unconvertible: If a file reference can't be given as a URI.
     """
-    schema, resolver = _follow(schema, resolver)
+    schema, resolver = _shape(schema, resolver)
     if not isinstance(schema, dict):
         return value
     if "x-ga4gh-file" in schema:
-        return _convert_file(value, context)
-    branch = _single_branch(schema)
-    if branch is not None:
-        return _convert(value, branch, resolver, context)
+        value = _convert_file(value, schema["x-ga4gh-file"], context)
+        if isinstance(value, str):
+            uris.append(value)
+        return value
     if isinstance(value, list) and "prefixItems" not in schema:
         items = schema.get("items", True)
         return [
-            _convert(item, items, resolver, context)
+            _convert(item, items, resolver, context, uris)
             for item in value
             if item is not None
         ]
@@ -699,31 +715,62 @@ def _convert(
         return {
             key: None
             if item is None
-            else _convert(item, properties.get(key, additional), resolver, context)
+            else _convert(
+                item, properties.get(key, additional), resolver, context, uris
+            )
             for key, item in value.items()
         }
     return value
 
 
-def _single_branch(schema: dict[str, Any]) -> Any:
-    """Return the only branch of ``anyOf`` or ``oneOf`` that isn't ``null``.
+def _shape(schema: Any, resolver: "Resolver[Any]") -> tuple[Any, "Resolver[Any]"]:
+    """Find the schema that gives a value its shape.
+
+    Follows ``$ref``, the only branch of ``anyOf`` or ``oneOf`` that isn't
+    ``null``, and the branches of ``allOf``, at any depth.
 
     Args:
-        schema: A schema without a shape of its own (no file reference).
+        schema: The schema of the value.
+        resolver: Resolver for its references.
 
     Returns:
-        The branch, or ``None`` if the schema has a shape of its own, or no
-        such single branch.
+        The one schema with a shape, and its resolver; the schema itself if
+        there is none, or several.
     """
-    if _SHAPE & set(schema):
-        return None
+    schema, resolver = _follow(schema, resolver)
+    found = []
+    pending = [(schema, resolver)]
+    # Each branch once: with shared definitions, there can be exponentially
+    # many ways to it
+    visited: set[int] = set()
+    while pending:
+        node, scope = _follow(*pending.pop())
+        if not isinstance(node, dict) or id(node) in visited:
+            continue
+        visited.add(id(node))
+        if _SHAPE & set(node):
+            found.append((node, scope))
+            continue
+        pending.extend((branch, scope) for branch in _branches(node))
+    return found[0] if len(found) == 1 else (schema, resolver)
+
+
+def _branches(schema: dict[str, Any]) -> list[Any]:
+    """Return the branches that can give a schema its shape.
+
+    Args:
+        schema: A schema without a shape of its own.
+
+    Returns:
+        The branches of ``allOf``, and those of ``anyOf`` and ``oneOf`` if
+        only one of them isn't ``null``.
+    """
+    branches = list(schema.get("allOf", []))
     for keyword in ("anyOf", "oneOf"):
-        branches = schema.get(keyword)
-        if isinstance(branches, list):
-            others = [b for b in branches if b != {"type": "null"}]
-            if len(others) == 1:
-                return others[0]
-    return None
+        others = [b for b in schema.get(keyword, []) if b != {"type": "null"}]
+        if len(others) == 1:
+            branches.extend(others)
+    return branches
 
 
 def _follow(schema: Any, resolver: "Resolver[Any]") -> tuple[Any, "Resolver[Any]"]:
@@ -750,12 +797,13 @@ def _follow(schema: Any, resolver: "Resolver[Any]") -> tuple[Any, "Resolver[Any]
     return schema, resolver
 
 
-def _convert_file(value: Any, context: _Context) -> Any:
+def _convert_file(value: Any, annotation: dict[str, Any], context: _Context) -> Any:
     """Convert a reported file reference into a URI.
 
     Args:
         value: The reported value: a string, or a CWL ``File`` or
             ``Directory`` object.
+        annotation: The file reference annotation.
         context: Options for turning paths into URIs.
 
     Returns:
@@ -779,6 +827,13 @@ def _convert_file(value: Any, context: _Context) -> Any:
             return value
         value = _file_uri_path(value)
     if value.startswith("/"):
+        if (
+            annotation.get("kind") == "directory"
+            and context.local is not None
+            and value in (context.local, f"{context.local}/")
+        ):
+            # The output directory itself
+            return context.base
         if context.local is None or not value.startswith(f"{context.local}/"):
             raise _Unconvertible("a local path outside the output directory")
         value = value[len(context.local) + 1 :]
@@ -933,25 +988,6 @@ def _secondary_name(name: str, pattern: str) -> str:
         if "." in name:
             name = name[: name.rindex(".")]
     return name + suffix
-
-
-def _strings(value: Any) -> Iterator[str]:
-    """Yield the strings in a JSON value, at any depth.
-
-    Args:
-        value: The value.
-
-    Yields:
-        Each string.
-    """
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, list):
-        for item in value:
-            yield from _strings(item)
-    elif isinstance(value, dict):
-        for item in value.values():
-            yield from _strings(item)
 
 
 def _check_file_value(
