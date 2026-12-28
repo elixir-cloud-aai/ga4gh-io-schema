@@ -255,6 +255,48 @@ def test_the_id_of_a_target_applies_to_its_references() -> None:
     assert "points to 'b#/default'" in error_of(schema).message
 
 
+def test_the_id_of_a_target_applies_once() -> None:
+    """Test a relative ``$id`` that the lookup of the target has applied."""
+    definitions = {
+        "a": {"$id": "a/", "$ref": "b#/default"},
+        "b": {"$id": "a/b", "default": {"type": "integer"}},
+        "c": {"$id": "a/a/b", "default": {"type": "bogus"}},
+    }
+    root = "https://example.org/r/"
+    schema = io_schema({"$ref": f"{root}a/"}, **{"$id": root, "$defs": definitions})
+    validate_schema(schema)
+
+
+@pytest.mark.parametrize(
+    ("root", "nested"),
+    [
+        ({}, ""),
+        ({}, "#"),
+        ({"$id": "https://example.org/r"}, "https://example.org/r"),
+        ({"$id": "https://example.org/r"}, "r"),
+    ],
+)
+def test_nested_ids_cannot_replace_the_document(
+    root: dict[str, str], nested: str
+) -> None:
+    """Test a nested schema that would take over the references of the root.
+
+    Args:
+        root: The ``$id`` of the document, if any.
+        nested: The ``$id`` of the nested schema.
+    """
+    definitions = {"a": {"$id": nested}}
+    schema = io_schema(
+        {"$ref": TARGET},
+        {"default": {"type": "bogus"}},
+        **root,
+        **{"$defs": definitions},
+    )
+    error = error_of(schema)
+    assert "identifies the document itself" in error.message
+    assert error.json_path == "$['$defs'].a"
+
+
 @pytest.mark.parametrize("identifier", [5, "http://[", "a b"])
 def test_malformed_ids_of_targets_are_errors(identifier: Any) -> None:
     """Test an ``$id`` that isn't a URI reference.

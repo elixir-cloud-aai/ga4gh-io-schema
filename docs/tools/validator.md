@@ -94,6 +94,8 @@ Validation Error: '$ref' points to '#/properties/inputs/properties/y/default', w
   `#/$defs/missing`, or another document) is no error of `validate`: it
   isn't followed. A reference that can't be followed, such as a pointer into
   a string, is an error.
+- A nested schema whose `$id` is that of the document is an error: the
+  references of the document would point into it.
 - With another meta-schema (`--meta-schema`), targets aren't checked: only
   the profile says which places hold schemas.
 

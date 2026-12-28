@@ -86,7 +86,8 @@ def check_reference_targets(
     Raises:
         jsonschema.exceptions.ValidationError: If a reference points to
             content that isn't a valid schema, or can't be followed (e.g., a
-            pointer into a string), with the location of the reference.
+            pointer into a string), with the location of the reference; or if
+            a nested schema has the ``$id`` of the document.
     """
     uri = schema.get("$id", DOCUMENT_URI)
     # The document only, so that nothing else is looked up or retrieved
@@ -97,9 +98,20 @@ def check_reference_targets(
     # the first of these lookups
     with contextlib.suppress(*_LOOKUP_ERRORS):
         registry = registry.crawl()
+    # A nested schema with the same `$id` would take over the references
+    root = registry[uri].contents
+    if root is not schema:
+        raise ValidationError(
+            f"The '$id' of the schema, '{root.get('$id')}', identifies the "
+            "document itself.",
+            path=_locate(schema, root),
+            instance=root,
+        )
     walk = _Walk()
     walk.add(schema, registry.resolver(uri))
     walk.nested.add(id(schema))
+    # Everything that the profile has checked
+    document = frozenset(walk.nested)
     # The first reference to each target that the profile hasn't checked
     targets: dict[int, tuple[dict[str, Any], str, dict[str, Any]]] = {}
     while walk.references:
@@ -117,10 +129,11 @@ def check_reference_targets(
             continue
         if id(target) not in walk.nested:
             targets.setdefault(id(target), (holder, keyword, target))
-        # Validators differ in whether the `$id` of a target applies to its
-        # own references
         walk.add(target, resolved.resolver)
-        walk.add(target, _enter(target, resolved.resolver))
+        if id(target) not in document:
+            # The lookup hasn't applied the `$id` of the target, if any, and
+            # validators differ in whether it applies to its references
+            walk.add(target, _enter(target, resolved.resolver))
     for holder, keyword, target in targets.values():
         # Not those found later to be nested in another target
         if id(target) not in walk.nested:
