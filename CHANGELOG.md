@@ -67,6 +67,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   can't run it. The page also shows why the host refuses a request as a
   whole (for example, over 1 MiB of values). The package and the profile
   are unchanged. (#157)
+- The seeded workflow "Little report" (Snakemake) declares and produces four
+  outputs (an HTML report, a CSV table, a PNG plot and a text log), and has
+  mock files and a normalised outputs object that stand in for a run. The
+  host serves them from `examples/` (`--mock-outputs-dir`; `/api/outputs`,
+  `/api/outputs/file`), only the files that the object lists, sandboxed. The
+  page doesn't show them yet. (#161)
 
 ### Fixed
 

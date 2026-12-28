@@ -60,8 +60,8 @@ profile.
     or of a `prototype/.env` file don't point the stack at another TRS or
     WES (see [Point it at a real
     TRS or WES](prototype.md#point-it-at-a-real-trs-or-wes)); `make demo`
-    does the same. `make demo` also runs the TRS stub as your user, so
-    that it can read `examples/` even if only you can read the checkout
+    does the same. `make demo` also runs the TRS stub and the host as your
+    user, so that they can read `examples/` even if only you can read the checkout
     (e.g., cloned with `umask 077`); without `make`, put
     `DEMO_UID=$(id -u) DEMO_GID=$(id -g)` in front of the command in that
     case.
@@ -110,16 +110,47 @@ stub doesn't serve):
 | I/O Schema demo 1.1.0 (WDL) | `examples/demo/` | WDL 1.1 | A file reference with an example, a slider with bounds and an error message, radio buttons. |
 | Count words 1.0.0 (CWL) | `examples/workflows/word-count-cwl/` | CWL v1.2 | A required file reference (`https` only), a dropdown with a default. The run request has the file as a CWL `File` object. |
 | Greetings 1.0.0 (NFL) | `examples/workflows/greetings-nextflow/` | Nextflow DSL2 | A list of names, one per line, each checked by a pattern, with an error message; radio buttons; a slider; a checkbox; a hidden input under "Advanced". |
-| Little report 1.0.0 (SMK) | `examples/workflows/report-snakemake/` | Snakemake | A text with a length limit and an error message, a date picker, a text area, a colour picker. |
+| Little report 1.0.0 (SMK) | `examples/workflows/report-snakemake/` | Snakemake | A text with a length limit and an error message, a date picker, a text area, a colour picker. The workflow counts the words of the notes; its schema declares four outputs, which have [mock files](#mock-outputs). |
 | Sample sheet 1.0.0 (NFL) | `examples/workflows/samplesheet-nextflow/` | Nextflow DSL2 | An nf-core-style sample sheet (CSV) with the columns `sample`, `fastq_1`, `fastq_2` and `strandedness`, described by `x-ga4gh-tabular-schema` (see [Tabular data](../specification/keywords.md#tabular-data-and-cloud-sovereignty)). The form takes the URL of a sheet, or its rows in a table generated from the hint, which become a file attached to the run request (see [Sample sheets](form.md#sample-sheets)); the example values point at `samplesheet.csv` of the directory on the `dev` branch, whose FASTQ URLs are public test data of nf-core, pinned to a commit. The workflow reads only the sheet, never the FASTQ files. |
 
 The form, the host and the stub have no code for any of these workflows or
 languages: everything that the page shows comes from the IO schemas.
 
+### Mock outputs
+
+No workflow runs in the testbed. "Little report" has mock outputs instead,
+which stand in for those of a run, one for each output that its schema
+declares:
+
+| Output | Media type | Viewer hint | Mock file |
+| --- | --- | --- | --- |
+| `report` | `text/html` | `html-viewer` | `results/report.html`, with the plot as a `data:` image and a script, which a sandbox keeps from running |
+| `summary` | `text/csv` | `table-viewer` | `results/summary.csv`, with markup in cells, which clients escape |
+| `plot` | `image/png` | `custom:image-viewer`: the vocabulary has no viewer for images ([#158](https://github.com/elixir-cloud-aai/ga4gh-io-schema/issues/158)), and clients that don't know a custom widget offer a download | `results/plot.png` |
+| `log` | `text/plain` | None: offered for download | `results/log.txt` |
+
+In `examples/workflows/report-snakemake/`:
+
+- `mock-outputs/` holds the files, as in the output directory of a run.
+  They are what the `Snakefile` wrote in a run on a laptop (Snakemake 8.30.0)
+  with the made-up values of `mock-values.json`.
+- `mock-outputs.json` is the [normalised outputs
+  object](../specification/outputs.md#the-normalised-outputs-object) that the
+  [output normaliser](../tools/outputs.md) gives for these files, with
+  `https://mock-run.example.org/outputs` as the output directory.
+
+The host serves both from the checkout, on every request, with its own URLs
+in the object (see [the host's API](form.md#mock-outputs)). The page doesn't
+show them yet
+([#162](https://github.com/elixir-cloud-aai/ga4gh-io-schema/issues/162)): open
+[the object](http://127.0.0.1:8000/api/outputs?tool=io-schema-report&version=1.0.0&type=SMK)
+and the URLs in it. They don't depend on what you enter in the form.
+
 ## Play around
 
 The stub reads the workflows from the checkout, which is mounted read-only
-into its container, on every request (`--reload`). Edits show when you
+into its container, on every request (`--reload`), and the host reads the
+[mock outputs](#mock-outputs) the same way. Edits show when you
 reload the page, without a rebuild or a restart:
 
 - **Change the form:** in
@@ -155,8 +186,8 @@ with `git checkout -- examples/`, and delete copied workflows (`git
 clean -fd examples/workflows` deletes every untracked file there); broken
 or duplicate workflows are left out also when the stack starts again.
 The tests (`tests/test_seeded_workflows.py`) check that the seeded schemas
-comply, that their checksums are current and that their values give run
-requests.
+comply, that their checksums are current, that their values give run
+requests, and that the mock outputs are those that the schema declares.
 
 ## The parts
 
@@ -165,7 +196,8 @@ requests.
 | Profile | `schemas/` | The meta-schema and vocabularies that the IO schema is validated against. | Real: the schemas of version 0.3.0. |
 | Demo workflow | `examples/demo/demo.wdl` | A WDL 1.1 workflow that filters, sorts and indexes aligned reads and writes a report. | Real, but never run by the testbed. |
 | IO schema | `examples/demo/ga4gh-io.schema.json` | The inputs and outputs of the workflow, generated by `build_schema.py` from the output of [`convert wdl`](../tools/convert-wdl.md) and `schema.overlay.json`. | Real. |
-| Seeded workflows | `examples/workflows/` | Small workflows in CWL, Nextflow (two, one with a sample sheet) and Snakemake, with an IO schema written by hand (see [The seeded workflows](#the-seeded-workflows)). | Real descriptors and schemas, but never run. |
+| Seeded workflows | `examples/workflows/` | Small workflows in CWL, Nextflow (two, one with a sample sheet) and Snakemake, with an IO schema written by hand (see [The seeded workflows](#the-seeded-workflows)). | Real descriptors and schemas, but never run by the testbed. |
+| Mock outputs | `examples/workflows/report-snakemake/`, served by `host` | Files and a normalised outputs object that stand in for a run of "Little report" (see [Mock outputs](#mock-outputs)). | Mocked. |
 | TRS stub | `prototype/trs-stub/trs_stub.py`, service `trs-stub` | Serves the tool `ga4gh-io-schema-demo`, version `1.1.0`, descriptor type `WDL`, with two files from `examples/demo/`: the primary descriptor `demo.wdl` and the IO schema `ga4gh-io.schema.json` (type `OTHER`, by the [publishing convention](trs.md#publishing-convention)); and each seeded workflow the same way. It reads the files of the checkout on every request. | Mocked: a few read endpoints of TRS v2, not a TRS implementation (see [TRS stub](prototype.md#trs-stub)). |
 | Form host | `prototype/host/`, service `host` | Lists the workflows of a TRS (`--trs-url`), finds and fetches the IO schema of the one picked, validates it against the profile, checks its workflow block (ids, descriptor type, checksum of the primary descriptor; see [workflow block check](../tools/verify.md)), renders the form, reports wrong values with the schema's messages, and builds the WES run request. | Real: the validator, the workflow block check and the request builder of the `ga4gh-io-schema` package, and the [form proof of concept](form.md) of this repository. |
 | WES run request | Shown next to the form (under it on narrow screens) | `workflow_params` from the engine binding of the language (for WDL, names qualified with the workflow name), `workflow_type` and `workflow_type_version` from the workflow block, and the TRS URL of the plain primary descriptor as `workflow_url`; for a sample sheet filled in as a table, also the attached file. | Real, but not sent. |
@@ -194,8 +226,10 @@ The run request for the values of the walkthrough:
   and its tests use.
 - **Mocked:** the TRS. The stub implements the few read endpoints that a
   client needs to find a workflow and its IO schema, and nothing else (no
-  writes, no service info, no paging).
-- **Absent:** a WES, a workflow run and its outputs. The testbed stops at
+  writes, no service info, no paging). The outputs of "Little report" are
+  mocked too: checked-in files, the same whatever you enter in the form (see
+  [Mock outputs](#mock-outputs)).
+- **Absent:** a WES and a workflow run. The testbed stops at
   the run request. The run log in `examples/demo/expected/run-log.json`
   isn't a recorded run: it is written from the source code of a WES
   implementation, for the tests of the [output
@@ -213,7 +247,8 @@ The run request for the values of the walkthrough:
   in the package, not in the testbed.
 - **No runs:** the testbed shows that an IO schema is enough to get from a
   workflow in TRS to a valid WES run request, not that a WES runs it or
-  that the outputs fit the schema.
+  that the outputs of a run fit the schema: the mock outputs were made to
+  fit.
 
 For the conclusions, this means: they hold for discovering, checking and
 rendering an IO schema and for building run requests; they are not
