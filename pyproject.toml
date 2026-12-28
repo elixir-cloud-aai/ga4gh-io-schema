@@ -71,7 +71,7 @@ dev = [
     "ga4gh-io-schema[snakemake]",
     "reuse>=3.0.2",
     # Keep at least the version of the Ruff hook of `.pre-commit-config.yaml`
-    "ruff>=0.17.4",
+    "ruff>=0.17.8",
     # The local hooks of `.pre-commit-config.yaml` (ast-grep) and the hooks
     # themselves
     "ast-grep-cli>=0.51",

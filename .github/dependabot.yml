@@ -46,6 +46,12 @@ updates:
     labels: ["type: dependencies"]
     schedule:
       interval: monthly
+    # A peer dependency of @hyperjump/json-schema, which requires `^1.6.0`
+    # (1.18.1 and 1.18.2): 2.x can't be installed with it. Remove this entry
+    # once a release of @hyperjump/json-schema supports 2.x
+    ignore:
+      - dependency-name: "@hyperjump/browser"
+        update-types: ["version-update:semver-major"]
     groups:
       npm:
         patterns: ["*"]
