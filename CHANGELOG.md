@@ -68,6 +68,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   whole (for example, over 1 MiB of values). The package and the profile
   are unchanged. (#157)
 
+### Changed
+
+- "Writing tabular files" says how clients check an empty cell: as a missing
+  member, against `required` only. A clarification: no requirement and no
+  file that clients write changes. (#197)
+
 ### Fixed
 
 - The reference output normaliser converts values behind `allOf` if exactly

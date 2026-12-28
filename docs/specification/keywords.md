@@ -132,7 +132,9 @@ missing member: readers such as Table Schema read it as missing by default
 (`missingValues` of `[""]`). Authors SHOULD therefore give the columns of
 the hint scalar types (`string`, `integer`, `number` or `boolean`), SHOULD
 NOT allow `null` in columns, and SHOULD NOT rely on the difference between
-an empty string and an absent value. File references in cells are absolute
+an empty string and an absent value. An empty cell counts as a missing
+member: clients check it against `required` only, not against the column's
+schema or the rules of file references. File references in cells are absolute
 URIs, as [File references in tabular
 files](files.md#file-references-in-tabular-files) requires.
 
