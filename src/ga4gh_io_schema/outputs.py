@@ -14,8 +14,9 @@ that the server lists, and the options that the deployment gives.
 """
 
 import contextlib
+import itertools
 import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, unquote, urlsplit
@@ -1128,7 +1129,9 @@ def _validate(schema: dict[str, Any], state: str, result: NormalisedOutputs) -> 
 
     Outputs with a lone surrogate, in their value or name, are refused and not
     validated. The others are then validated one by one, not as an object,
-    which would lack the refused ones.
+    which would lack the refused ones. Only the first location of such text in
+    an output is reported: with all of them, deep outputs would take memory far
+    beyond their size.
 
     Args:
         schema: The IO schema.
@@ -1141,15 +1144,19 @@ def _validate(schema: dict[str, Any], state: str, result: NormalisedOutputs) -> 
     """
     base, registry = _registry(schema)
     pointer = "#/properties/outputs"
-    not_unicode = {
-        name: paths
+    refused = {
+        name: jsonschema.exceptions.ValidationError(NOT_UNICODE, path=(name, *paths[0]))
         for name, value in result.outputs.items()
-        if (paths := [()] if has_lone_surrogate(name) else find_lone_surrogates(value))
+        if (
+            paths := [()]
+            if has_lone_surrogate(name)
+            else find_lone_surrogates(value, limit=1)
+        )
     }
     outputs = {
-        name: value for name, value in result.outputs.items() if name not in not_unicode
+        name: value for name, value in result.outputs.items() if name not in refused
     }
-    if state == COMPLETE and not not_unicode:
+    if state == COMPLETE and not refused:
         wrapper: dict[str, Any] = {"$ref": base + pointer}
         if "outputs" not in schema.get("properties", {}):
             wrapper = {"properties": {}}
@@ -1163,24 +1170,19 @@ def _validate(schema: dict[str, Any], state: str, result: NormalisedOutputs) -> 
     validator = _OutputsValidator(
         wrapper, registry=registry, format_checker=VALUES_FORMAT_CHECKER
     )
-    errors = [
-        jsonschema.exceptions.ValidationError(NOT_UNICODE, path=(name, *path))
-        for name, paths in not_unicode.items()
-        for path in paths
-    ]
-    # For an error that prevents the report
-    located = ", ".join(error.json_path for error in errors)
-    located = f" Text that isn't valid Unicode: {located}" if located else ""
+    errors = list(refused.values())
     try:
         with schema_faults(NormalisationError):
             errors.extend(validator.iter_errors(outputs))
     except Unresolvable as exc:
         raise NormalisationError(
             f"The IO schema references '{exc.ref}', which can't be resolved locally."
-            f"{located}"
+            f"{_located(refused.values())}"
         ) from exc
     except NormalisationError as exc:
-        raise NormalisationError(f"{exc}{located}") from exc.__cause__
+        raise NormalisationError(
+            f"{exc}{_located(refused.values())}"
+        ) from exc.__cause__
     for failure in sorted(errors, key=lambda e: list(map(str, e.path))):
         output = str(failure.path[0]) if failure.path else None
         result.errors.append(OutputError(output, failure.json_path, failure.message))
@@ -1191,6 +1193,24 @@ def _validate(schema: dict[str, Any], state: str, result: NormalisedOutputs) -> 
                 result.removed[error.output] = result.outputs.pop(error.output)
     elif result.errors:
         result.conformance = NON_CONFORMANT
+
+
+def _located(refused: Collection[jsonschema.exceptions.ValidationError]) -> str:
+    """Name outputs with invalid text in an error that prevents the report.
+
+    Args:
+        refused: The errors of these outputs.
+
+    Returns:
+        A sentence with the first three locations, to append to the message;
+        empty if there are none.
+    """
+    if not refused:
+        return ""
+    locations = [error.json_path for error in itertools.islice(refused, 3)]
+    if len(refused) > len(locations):
+        locations.append("…")
+    return f" Text that isn't valid Unicode: {', '.join(locations)}"
 
 
 def _escape(name: str) -> str:

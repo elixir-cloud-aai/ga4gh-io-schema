@@ -516,6 +516,24 @@ def test_deeply_nested_values_that_the_schema_ignores() -> None:
     assert located == ["$.x[0]"]
 
 
+def test_odd_text_is_located_once_for_each_output() -> None:
+    """Test that the number of locations grows with the outputs only."""
+    names = [f"y{index}" for index in range(10)]
+    schema = io_schema(DRAFT_3)
+    properties = schema["properties"]["outputs"]["properties"]
+    properties |= {name: {"type": "array"} for name in names}
+    outputs: dict[str, Any] = {name: [1, *[LONE_SURROGATE] * 5] for name in names}
+    result = normalise_outputs(schema, {"state": "CANCELED", "outputs": outputs})
+    assert [error.location for error in result.errors] == [f"$.{n}[1]" for n in names]
+    assert result.removed == outputs
+
+    # An error for the schema names a few of them
+    run_log = {"state": "COMPLETE", "outputs": {"x": 1, **outputs}}
+    with pytest.raises(NormalisationError) as caught:
+        normalise_outputs(schema, run_log)
+    assert str(caught.value).endswith(" Unicode: $.y0[1], $.y1[1], $.y2[1], …")
+
+
 def test_a_fault_of_another_output_names_odd_text() -> None:
     """Test that the error for the schema also has the location of such text."""
     schema = io_schema(DRAFT_3)

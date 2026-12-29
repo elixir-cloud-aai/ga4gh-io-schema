@@ -67,7 +67,7 @@ __all__ = [
 _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 #: Message for a string with a lone surrogate, or an object with such a key.
 NOT_UNICODE = "The text isn't valid Unicode."
-#: Number of locations of such text that are reported for a value.
+#: Number of locations of such text to report for input values.
 MAX_LOCATIONS = 100
 
 #: The key or index of a part of a value, with the link of its container. A
@@ -174,22 +174,24 @@ def path_of(link: Link | None) -> tuple[str | int, ...]:
     return tuple(reversed(path))
 
 
-def find_lone_surrogates(value: Any) -> list[tuple[str | int, ...]]:
+def find_lone_surrogates(
+    value: Any, limit: int = MAX_LOCATIONS
+) -> list[tuple[str | int, ...]]:
     """Find the text of a value that no pattern can be checked on.
 
     Args:
         value: A value, JSON, nested to any depth.
+        limit: Number of locations to stop at.
 
     Returns:
-        The locations of the strings with a lone surrogate, depth first, up
-        to :data:`MAX_LOCATIONS`. A key with one counts for its object, which
+        The locations of the strings with a lone surrogate, depth first. A key with one counts for its object, which
         isn't searched further. Callers refuse a value if there are any, and don't validate it.
     """
     found: list[tuple[str | int, ...]] = []
     stack: list[tuple[Any, Link | None]] = [(value, None)]
     # Containers searched already (they may be shared, or contain themselves)
     seen: set[int] = set()
-    while stack and len(found) < MAX_LOCATIONS:
+    while stack and len(found) < limit:
         item, link = stack.pop()
         if isinstance(item, str):
             if has_lone_surrogate(item):

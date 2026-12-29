@@ -147,7 +147,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   doesn't, is refused at its location in input values, `workflow_params`,
   outputs and the form, whatever the schema, and so are engine names
   (`x-ga4gh-parameter`) and names of outputs with one. The rest of such a value
-  isn't validated, but the other outputs are. Before, it raised a
+  isn't validated, but the other outputs are. Up to 100 locations of such text
+  are reported in the form, the first one for a run request, and the first one
+  of each output. Before, it raised a
   `UnicodeEncodeError` in some places (e.g., under a pattern), and passed in
   others. The normaliser of outputs reports paths with one, and malformed
   `file:` URIs, as unconverted or skipped instead of failing. (#192)

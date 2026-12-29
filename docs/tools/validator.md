@@ -142,7 +142,9 @@ escape (`"\ud800"`), can't be encoded as UTF-8 or matched. `wes-params`,
 `wes-validate`, `outputs` and the form refuse such a value at its location,
 whatever the schema, and don't report other errors until it is corrected;
 `outputs` still checks each of the other outputs, but not rules for all outputs
-together, such as `required`.
+together, such as `required`. The form reports up to 100 locations of such text,
+`wes-params` and `wes-validate` the first one, and `outputs` the first one of
+each output.
 
 `multipleOf` is checked with decimal numbers, so 0.3 is a multiple of 0.1.
 Numbers with a fraction or an exponent are read as floating-point numbers
