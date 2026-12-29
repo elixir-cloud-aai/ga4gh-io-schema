@@ -137,19 +137,20 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   stay as they are. (#192)
 - Values that the validator couldn't check against a valid schema get an
   ordinary result, with the location of the value if it is refused, instead of
-  an unexpected exception (e.g., `OverflowError`): numbers whose quotient
-  is too large for a float, and NaN and infinity in outputs, with
-  `multipleOf`; and strings on which the check of a `format` raised, for
-  example `relative-json-pointer`. Huge multiples (e.g., `1e308` of `0.1`)
-  are now accepted. (#192)
+  an unexpected exception (e.g., `OverflowError`): large numbers, and NaN and
+  infinity in outputs, with `multipleOf`; and strings on which the check of a
+  `format` raised, for example `relative-json-pointer`. (#192)
+- `multipleOf` divides the numbers as they are written in decimal, not as
+  floating-point numbers: 0.3 is now a multiple of 0.1, and `1e308`, too, and
+  `5e-324` is no longer one of `1e308`. (#192)
 - Text with a lone surrogate (`"\ud800"`), which JSON allows but UTF-8
   doesn't, is refused at its location in input values, `workflow_params`,
   outputs and the form, whatever the schema, and so are engine names
-  (`x-ga4gh-parameter`) and names of outputs with one. Before, they raised a
+  (`x-ga4gh-parameter`) and names of outputs with one. The rest of such a value
+  isn't validated, but the other outputs are. Before, it raised a
   `UnicodeEncodeError` in some places (e.g., under a pattern), and passed in
-  others.
-  The normaliser of outputs reports paths with one, and malformed `file:`
-  URIs, as unconverted or skipped instead of failing. (#192)
+  others. The normaliser of outputs reports paths with one, and malformed
+  `file:` URIs, as unconverted or skipped instead of failing. (#192)
 - The normaliser of outputs and the host of the form check the `regex` format
   as ECMA-262 regular expressions, as run requests do, not with Python's
   `re`: for example, `\p{L}` is valid and `(?P<name>a)` isn't. (#192)

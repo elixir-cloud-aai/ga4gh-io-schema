@@ -423,11 +423,99 @@ def test_output_names_that_arent_unicode(state: str) -> None:
         assert (result.outputs, result.removed) == ({"x": 1}, {name: "a"})
 
 
+@pytest.mark.parametrize("state", ["COMPLETE", "EXECUTOR_ERROR"])
+def test_names_that_differ_in_a_lone_surrogate(state: str) -> None:
+    """Test that an odd name doesn't hide the value of a similar one.
+
+    Args:
+        state: State of the run.
+    """
+    odd, other = f"a{LONE_SURROGATE}", "a\ufffd"
+    schema = io_schema(True)
+    schema["properties"]["outputs"]["properties"] = {
+        other: {"type": "integer"},
+        odd: {},
+    }
+    outputs = {other: "no integer", odd: 5}
+    result = normalise_outputs(schema, {"state": state, "outputs": outputs})
+    assert {error.output for error in result.errors} == {odd, other}
+
+
+@pytest.mark.parametrize("state", ["COMPLETE", "EXECUTOR_ERROR"])
+def test_odd_outputs_are_reported_alone(state: str) -> None:
+    """Test that text that isn't valid Unicode leads to no other error.
+
+    Neither the check of the outputs without the odd ones, nor a fault in the
+    schema of an odd one.
+
+    Args:
+        state: State of the run.
+    """
+    odd, other = f"a{LONE_SURROGATE}", "a\ufffd"
+    schema = io_schema({"type": "string", "maxLength": 1})
+    schema["properties"]["outputs"] = {
+        "type": "object",
+        "properties": {
+            odd: {"type": "string"},
+            other: {"type": "integer"},
+            "faulty": DRAFT_3,
+        },
+        "required": [odd, "faulty"],
+    }
+    outputs = {
+        other: "no integer",
+        odd: LONE_SURROGATE,
+        "faulty": {"y": [LONE_SURROGATE]},
+    }
+    result = normalise_outputs(schema, {"state": state, "outputs": outputs})
+    assert sorted((str(e.output), e.location, e.message) for e in result.errors) == [
+        (odd, f"$['{odd}']", "The text isn't valid Unicode."),
+        (other, f"$['{other}']", "'no integer' is not of type 'integer'"),
+        ("faulty", "$.faulty.y[0]", "The text isn't valid Unicode."),
+    ]
+    if state != "COMPLETE":
+        assert (result.outputs, result.removed) == ({}, outputs)
+
+
+def test_host_reports_odd_text_alone() -> None:
+    """Test that no fault of the schema hides the location of such text."""
+    row = {"type": "object", "properties": {"sample": {"type": "string", **DRAFT_3}}}
+    schema = io_schema({"type": "string", "pattern": "^a"})
+    schema["properties"]["inputs"]["properties"] |= {
+        "faulty": DRAFT_3,
+        "sheet": {
+            "type": "string",
+            "x-ga4gh-file": {"kind": "file", "mediaType": "text/csv"},
+            "x-ga4gh-tabular-schema": {"type": "array", "items": row},
+        },
+    }
+    values = {
+        "x": LONE_SURROGATE,
+        "faulty": 1,
+        "sheet": [{"sample": "S1"}, {"sample": LONE_SURROGATE}],
+    }
+    expected = [
+        {"pointer": pointer, "message": "The text isn't valid Unicode."}
+        for pointer in ("/x", "/sheet/1/sample")
+    ]
+    assert form_host.build_request(schema, values, url=URL) == (None, [], expected)
+    assert form_host.validation_errors(schema, values) == expected
+
+
+def test_deeply_nested_values_that_the_schema_ignores() -> None:
+    """Test that a value that no keyword descends into is no problem."""
+    deep: list[Any] = []
+    for _ in range(5_000):
+        deep = [deep]
+    assert form_host.validation_errors(io_schema(True), {"x": deep}) == []
+
+
 @pytest.mark.parametrize(
     ("value", "reason"),
     [
         (f"a{LONE_SURROGATE}", "text that isn't valid Unicode"),
         (f"file:///wd/{LONE_SURROGATE}", "text that isn't valid Unicode"),
+        (f"/wd{LONE_SURROGATE}/a", "text that isn't valid Unicode"),
         ("file://[a", "a malformed URI"),
         ("file://\u2100/x", "a malformed URI"),
     ],
@@ -444,7 +532,7 @@ def test_files_that_cant_be_uris(value: str, reason: str) -> None:
         schema,
         {"state": "COMPLETE", "outputs": {"x": value}},
         output_dir="s3://b/o",
-        local_dir="/wd",
+        local_dir=f"/wd{LONE_SURROGATE}" if value.startswith("/wd") else "/wd",
         files=[f"a{LONE_SURROGATE}", "b"],
     )
     assert [item.reason for item in result.unconverted] == [reason]

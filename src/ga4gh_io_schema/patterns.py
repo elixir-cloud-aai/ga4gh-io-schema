@@ -17,7 +17,7 @@ what a value matches; :func:`is_pattern` checks the ``regex`` format.
 The engine takes only strings that can be encoded as UTF-8. JSON also allows
 lone surrogates (``"\ud800"``), which no pattern can be checked on: callers
 refuse values with them before they check them, whatever the schema (see
-:func:`replace_lone_surrogates`).
+:func:`find_lone_surrogates`).
 
 The keywords that match names follow jsonschema (4.26) and keep its error
 messages; ``tests/test_patterns.py`` compares them with jsonschema's.
@@ -52,9 +52,9 @@ __all__ = [
     "NOT_UNICODE",
     "PatternError",
     "ValuesValidator",
+    "find_lone_surrogates",
     "has_lone_surrogate",
     "is_pattern",
-    "replace_lone_surrogates",
     "schema_faults",
     "search",
 ]
@@ -133,39 +133,39 @@ def has_lone_surrogate(string: str) -> bool:
     return not string.isascii() and _LONE_SURROGATE.search(string) is not None
 
 
-def replace_lone_surrogates(value: Any) -> tuple[Any, list[tuple[str | int, ...]]]:
-    """Find the strings that no pattern can be checked on.
+def find_lone_surrogates(value: Any) -> list[tuple[str | int, ...]]:
+    """Find the text of a value that no pattern can be checked on.
 
     Args:
-        value: A value, JSON.
+        value: A value, JSON, nested to any depth.
 
     Returns:
-        The value with each lone surrogate replaced by U+FFFD, so that the
-        rest of it can be checked, and the locations of the strings that had
-        one. A key with one counts for its object. The caller has to refuse
-        the value if there are any.
+        The locations of the strings with a lone surrogate, depth first. A
+        key with one counts for its object, which isn't searched further.
+        Callers refuse a value if there are any, and don't validate it.
     """
     found: list[tuple[str | int, ...]] = []
-
-    def replace(item: Any, path: tuple[str | int, ...]) -> Any:
-        if isinstance(item, str) and has_lone_surrogate(item):
-            found.append(path)
-            return _LONE_SURROGATE.sub("\ufffd", item)
-        if isinstance(item, list):
-            return [replace(child, (*path, i)) for i, child in enumerate(item)]
+    stack: list[tuple[Any, tuple[str | int, ...]]] = [(value, ())]
+    # Containers searched already (they may be shared, or contain themselves)
+    seen: set[int] = set()
+    while stack:
+        item, path = stack.pop()
+        if isinstance(item, str):
+            if has_lone_surrogate(item):
+                found.append(path)
+            continue
+        if not isinstance(item, (dict, list)) or id(item) in seen:
+            continue
+        seen.add(id(item))
         if isinstance(item, dict):
             if any(isinstance(key, str) and has_lone_surrogate(key) for key in item):
                 found.append(path)
-                item = {
-                    _LONE_SURROGATE.sub("\ufffd", key)
-                    if isinstance(key, str)
-                    else key: m
-                    for key, m in item.items()
-                }
-            return {key: replace(child, (*path, key)) for key, child in item.items()}
-        return item
-
-    return replace(value, ()), found
+                continue
+            children = [((*path, key), child) for key, child in item.items()]
+        else:
+            children = [((*path, index), child) for index, child in enumerate(item)]
+        stack.extend((child, location) for location, child in reversed(children))
+    return found
 
 
 def search(pattern: str, string: str) -> bool:
@@ -236,11 +236,12 @@ def _plural(names: list[str], verb: str) -> str:
 def _multiple_of(
     validator: _DescendingValidator, divisor: Any, instance: Any, schema: dict[str, Any]
 ) -> Iterator[jsonschema.ValidationError]:
-    """Validate ``multipleOf``, also if the quotient is too large for a float.
+    """Validate ``multipleOf`` exactly.
 
-    As jsonschema does, but such a quotient is calculated exactly, from the
-    numbers as they are written in decimal; and a number that isn't finite,
-    which JSON doesn't have, is no multiple.
+    jsonschema divides floating-point numbers, so that rounding refuses 0.3 as
+    a multiple of 0.1, and large numbers raise. Here, the numbers are divided
+    as they are written in decimal. A number that isn't finite, which JSON
+    doesn't have, is no multiple.
 
     Args:
         validator: The validator.
@@ -255,20 +256,13 @@ def _multiple_of(
         return
     if isinstance(instance, float) and not math.isfinite(instance):
         failed = True
+    elif isinstance(instance, (int, float)) and (
+        isinstance(instance, float) or isinstance(divisor, float)
+    ):
+        quotient = Fraction(repr(instance)) / Fraction(repr(divisor))
+        failed = quotient.denominator != 1
     else:
-        try:
-            if isinstance(divisor, float):
-                quotient = instance / divisor
-                failed = not quotient.is_integer()
-                exact = math.isfinite(quotient)
-            else:
-                failed = bool(instance % divisor)
-                exact = True
-        except OverflowError:
-            exact = False
-        if not exact:
-            fraction = Fraction(str(instance)) / Fraction(str(divisor))
-            failed = fraction.denominator != 1
+        failed = bool(instance % divisor)
     if failed:
         yield jsonschema.ValidationError(f"{instance!r} is not a multiple of {divisor}")
 
@@ -462,7 +456,7 @@ def _unevaluated_properties(
 
 
 #: Draft 2020-12 validator that matches patterns with ECMA-262 semantics, and
-#: checks ``multipleOf`` also where the quotient is too large for a float.
+#: checks ``multipleOf`` exactly.
 ValuesValidator = jsonschema.validators.extend(
     jsonschema.Draft202012Validator,
     {

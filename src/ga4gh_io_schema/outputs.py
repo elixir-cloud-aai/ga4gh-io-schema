@@ -29,8 +29,8 @@ from referencing.jsonschema import DRAFT202012
 from ga4gh_io_schema.patterns import (
     NOT_UNICODE,
     ValuesValidator,
+    find_lone_surrogates,
     has_lone_surrogate,
-    replace_lone_surrogates,
     schema_faults,
 )
 from ga4gh_io_schema.references import DOCUMENT_URI
@@ -910,6 +910,9 @@ def _convert_file(value: Any, annotation: Any, context: _Context) -> Any:
         if not value.lower().startswith("file:"):
             return value
         value = _file_uri_path(value)
+    if has_lone_surrogate(value):
+        # Before the local directory, which may have one, is cut off
+        raise _Unconvertible("text that isn't valid Unicode")
     if value.startswith("/"):
         if (
             isinstance(annotation, dict)
@@ -1120,6 +1123,10 @@ _OutputsValidator = jsonschema.validators.extend(
 def _validate(schema: dict[str, Any], state: str, result: NormalisedOutputs) -> None:
     """Validate the normalised outputs object, and set its conformance.
 
+    Outputs with a lone surrogate, in their value or name, are refused and not
+    validated. The others are then validated one by one, not as an object,
+    which would lack the refused ones.
+
     Args:
         schema: The IO schema.
         state: The state of the run.
@@ -1131,9 +1138,15 @@ def _validate(schema: dict[str, Any], state: str, result: NormalisedOutputs) -> 
     """
     base, registry = _registry(schema)
     pointer = "#/properties/outputs"
-    # Names from the schema that no reference or pattern can hold
-    odd_names = {name for name in result.outputs if has_lone_surrogate(name)}
-    if state == COMPLETE:
+    not_unicode = {
+        name: paths
+        for name, value in result.outputs.items()
+        if (paths := [()] if has_lone_surrogate(name) else find_lone_surrogates(value))
+    }
+    outputs = {
+        name: value for name, value in result.outputs.items() if name not in not_unicode
+    }
+    if state == COMPLETE and not not_unicode:
         wrapper: dict[str, Any] = {"$ref": base + pointer}
         if "outputs" not in schema.get("properties", {}):
             wrapper = {"properties": {}}
@@ -1141,18 +1154,16 @@ def _validate(schema: dict[str, Any], state: str, result: NormalisedOutputs) -> 
         wrapper = {
             "properties": {
                 name: {"$ref": f"{base}{pointer}/properties/{_escape(name)}"}
-                for name in result.outputs
-                if name not in odd_names
+                for name in outputs
             }
         }
     validator = _OutputsValidator(
         wrapper, registry=registry, format_checker=VALUES_FORMAT_CHECKER
     )
-    outputs, not_unicode = replace_lone_surrogates(result.outputs)
     errors = [
-        jsonschema.exceptions.ValidationError(NOT_UNICODE, path=path)
-        # Not the outputs object itself: its names are reported one by one
-        for path in [*((name,) for name in odd_names), *filter(None, not_unicode)]
+        jsonschema.exceptions.ValidationError(NOT_UNICODE, path=(name, *path))
+        for name, paths in not_unicode.items()
+        for path in paths
     ]
     try:
         with schema_faults(NormalisationError):

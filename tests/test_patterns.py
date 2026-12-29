@@ -12,8 +12,8 @@ import pytest
 from ga4gh_io_schema.patterns import (
     PatternError,
     ValuesValidator,
+    find_lone_surrogates,
     is_pattern,
-    replace_lone_surrogates,
     search,
 )
 
@@ -112,7 +112,7 @@ def test_additional_properties_keyword(
 #: errors as jsonschema's validator: ASCII patterns, no trailing newlines.
 SAME_AS_JSONSCHEMA: list[tuple[Any, Any]] = [
     ({"pattern": "^[a-z]+$"}, "Abc"),
-    ({"multipleOf": 0.1}, 0.3),
+    ({"multipleOf": 0.1}, 0.35),
     ({"multipleOf": 0.5}, 10**20),
     ({"multipleOf": 2}, 3),
     ({"multipleOf": 2}, "3"),
@@ -252,9 +252,48 @@ def test_multiples_of_any_magnitude(huge: float) -> None:
     assert errors({"multipleOf": 0.3}, huge) == [f"{huge!r} is not a multiple of 0.3"]
 
 
-def test_replace_lone_surrogates() -> None:
-    """Test that strings and keys are found, and valid text is kept."""
-    value = {"a": ["\ud800", "\U0001f600", 1], "b": {"x\udfff": "\ud83d"}}
-    replaced, found = replace_lone_surrogates(value)
-    assert replaced == {"a": ["\ufffd", "\U0001f600", 1], "b": {"x\ufffd": "\ufffd"}}
-    assert found == [("a", 0), ("b",), ("b", "x\ufffd")]
+@pytest.mark.parametrize(
+    ("divisor", "number", "multiple"),
+    [
+        (0.1, 0.3, True),
+        (0.01, 4.35, True),
+        (0.1, 0.35, False),
+        (0.1, 0.1 + 0.2, False),
+        (1e308, 5e-324, False),
+        (5e-324, 1e308, True),
+        (2, 3.0, False),
+        (2, 4.0, True),
+        (0.5, True, True),
+    ],
+)
+def test_multiples_are_exact(divisor: float, number: float, multiple: bool) -> None:
+    """Test that numbers are divided as they are written, not as floats.
+
+    Args:
+        divisor: The value of ``multipleOf``.
+        number: The number.
+        multiple: Whether it is valid (as ``true`` is, which is no number).
+    """
+    assert (errors({"multipleOf": divisor}, number) == []) is multiple
+
+
+def test_find_lone_surrogates() -> None:
+    """Test that strings and keys are found, in order, but not valid text."""
+    value = {
+        "a": ["\ud800", "\U0001f600", 1],
+        "b": {"x\udfff": "\ud83d"},
+        "c": "\udc00",
+    }
+    assert find_lone_surrogates(value) == [("a", 0), ("b",), ("c",)]
+    assert find_lone_surrogates("\ud800") == [()]
+
+
+def test_find_lone_surrogates_at_any_depth() -> None:
+    """Test values nested too deeply for a recursion, and cycles."""
+    deep: list[Any] = ["\ud800"]
+    for _ in range(5_000):
+        deep = [deep]
+    assert find_lone_surrogates(deep) == [(0,) * 5_001]
+    cycle: list[Any] = ["\ud800"]
+    cycle.append(cycle)
+    assert find_lone_surrogates(cycle) == [(0,)]

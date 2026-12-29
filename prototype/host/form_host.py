@@ -53,7 +53,7 @@ from ga4gh_io_schema.patterns import (
     NOT_UNICODE,
     PatternError,
     ValuesValidator,
-    replace_lone_surrogates,
+    find_lone_surrogates,
     schema_faults,
     search,
 )
@@ -444,6 +444,9 @@ def build_request(
         values (see :func:`check_values`).
     """
     allowed = tuple(allowed_schemes)
+    if not_unicode := find_lone_surrogates(values):
+        # Nothing can be checked on such text, neither in the rows of sheets
+        return None, [], [_entry(path, NOT_UNICODE) for path in not_unicode]
     try:
         values, attachments, errors = attach_sheets(schema, values, allowed)
     except (Unresolvable, PatternError, TranslationError) as exc:
@@ -682,10 +685,7 @@ def _row_errors(
     )
     columns = _descend(hint[1], hint[0]["items"])[0]["properties"]
     # Without duplicates, in order
-    rows, not_unicode = replace_lone_surrogates(rows)
-    errors: dict[tuple[tuple[str | int, ...], str], None] = {
-        (path, NOT_UNICODE): None for path in not_unicode
-    }
+    errors: dict[tuple[tuple[str | int, ...], str], None] = {}
     with schema_faults(TranslationError):
         failures = sorted(
             validator.descend(rows, hint[0], resolver=hint[1]),
@@ -971,10 +971,11 @@ def validation_errors(schema: dict[str, Any], values: Any) -> list[dict[str, str
         registry=registry,
         format_checker=VALUES_FORMAT_CHECKER,
     )
-    values, not_unicode = replace_lone_surrogates(values)
+    if not_unicode := find_lone_surrogates(values):
+        return [_entry(path, NOT_UNICODE) for path in not_unicode]
     with schema_faults(TranslationError):
         failures = sorted(validator.iter_errors(values), key=lambda e: list(e.path))
-    errors = [_entry(path, NOT_UNICODE) for path in not_unicode]
+    errors: list[dict[str, str]] = []
     for error in failures:
         path = list(error.absolute_path)
         message = error_message(inputs, path) or error.message

@@ -140,7 +140,13 @@ mode. Where this differs from Python's `re`:
 Text with a lone surrogate (half of a surrogate pair), which JSON allows as an
 escape (`"\ud800"`), can't be encoded as UTF-8 or matched. `wes-params`,
 `wes-validate`, `outputs` and the form refuse such a value at its location,
-whatever the schema.
+whatever the schema, and don't report other errors until it is corrected;
+`outputs` still checks each of the other outputs, but not rules for all outputs
+together, such as `required`.
+
+`multipleOf` is exact: numbers are divided as they are written in decimal, so
+0.3 is a multiple of 0.1. Validators that divide floating-point numbers, such
+as jsonschema and many JavaScript ones, may refuse it.
 
 The `regex` format of values follows the same rules: a value has it if it is
 a valid ECMA-262 regular expression in Unicode mode.
