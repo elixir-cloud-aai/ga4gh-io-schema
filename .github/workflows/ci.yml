@@ -67,7 +67,7 @@ jobs:
     permissions: {}
     steps:
       - name: Check PR title
-        uses: elixir-cloud-aai/.github/actions/pr-title@bf3840c9c072aaf37d6cafe199aaa1994087d1ef # v1.2.0
+        uses: elixir-cloud-aai/.github/actions/pr-title@dcd7fa1486ed33b3d7f680d00510de71bfbfb82e # v1.3.0
 
   lint:
     name: Lint
@@ -210,7 +210,7 @@ jobs:
       # token, and forks have no Codecov set up
       - name: Submit report to Codecov
         if: ${{ matrix.python-version == '3.13' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage.xml
@@ -311,7 +311,7 @@ jobs:
 
       # Active LTS version of Node.js
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: "npm"
@@ -418,7 +418,7 @@ jobs:
     permissions: {}
     steps:
       - name: Check results of all jobs
-        uses: elixir-cloud-aai/.github/actions/gate@bf3840c9c072aaf37d6cafe199aaa1994087d1ef # v1.2.0
+        uses: elixir-cloud-aai/.github/actions/gate@dcd7fa1486ed33b3d7f680d00510de71bfbfb82e # v1.3.0
         with:
           needs: ${{ toJSON(needs) }}
           # `title` is skipped on purpose on pushes and for Dependabot
