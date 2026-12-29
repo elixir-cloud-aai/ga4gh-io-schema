@@ -135,6 +135,17 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and exit status 1 of the commands. Before, whatever the check raised came
   out (e.g., a `TypeError`), and the host closed the connection. Other errors
   stay as they are. (#192)
+- Values that the validator couldn't check against a valid schema get an
+  ordinary result, with the location of the value if it is refused: strings
+  with a lone surrogate (`"\ud800"`) where the schema has a pattern or the
+  `regex` format, and numbers too large to divide as floating-point numbers,
+  or NaN and infinity in outputs, where it has `multipleOf`. Before, they
+  raised an unexpected exception (e.g., `UnicodeEncodeError`). The commands
+  write lone surrogates in their results as JSON escapes instead of failing.
+  (#192)
+- The normaliser of outputs and the host of the form check the `regex` format
+  as ECMA-262 regular expressions, as run requests do, not with Python's
+  `re`: for example, `\p{L}` is valid and `(?P<name>a)` isn't. (#192)
 - The reference output normaliser converts values behind `allOf` if exactly
   one of its branches gives them a shape, for example a file reference in
   `$defs` with a `title` next to `allOf`. Before, a local path was kept, and

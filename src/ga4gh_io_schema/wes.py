@@ -35,7 +35,7 @@ from referencing.jsonschema import DRAFT202012
 from ga4gh_io_schema.patterns import ValuesValidator, schema_faults, search
 from ga4gh_io_schema.references import DOCUMENT_URI
 from ga4gh_io_schema.validator import (
-    _format_checker,
+    VALUES_FORMAT_CHECKER,
     build_registry,
     get_schemas_dir,
     validate_schema,
@@ -876,7 +876,7 @@ class _Translator:
         self.validator = _MemoisingValidator(
             schema,
             registry=registry,
-            format_checker=_format_checker(Draft202012Validator),
+            format_checker=VALUES_FORMAT_CHECKER,
         )
 
     def translate(self, values: Any) -> dict[str, Any]:

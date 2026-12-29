@@ -28,7 +28,7 @@ from referencing.jsonschema import DRAFT202012
 
 from ga4gh_io_schema.patterns import ValuesValidator, schema_faults
 from ga4gh_io_schema.references import DOCUMENT_URI
-from ga4gh_io_schema.validator import validate_schema
+from ga4gh_io_schema.validator import VALUES_FORMAT_CHECKER, validate_schema
 
 if TYPE_CHECKING:  # pragma: no cover
     # Private module: referencing exports no public name for the type
@@ -232,8 +232,10 @@ def normalise_outputs(
         jsonschema.exceptions.ValidationError: If the schema doesn't conform
             to the profile.
         NormalisationError: If the run hasn't ended, the run log has no
-            supported shape, the options are inconsistent, or several
-            outputs have the same name in the engine.
+            supported shape, the options are inconsistent, several outputs
+            have the same name in the engine, or the schema has a reference
+            that can't be resolved locally or another fault that prevents
+            the check of the outputs.
     """
     validate_schema(schema)
     state = _final_state(run_log)
@@ -1130,9 +1132,7 @@ def _validate(schema: dict[str, Any], state: str, result: NormalisedOutputs) -> 
             }
         }
     validator = _OutputsValidator(
-        wrapper,
-        registry=registry,
-        format_checker=jsonschema.Draft202012Validator.FORMAT_CHECKER,
+        wrapper, registry=registry, format_checker=VALUES_FORMAT_CHECKER
     )
     try:
         with schema_faults(NormalisationError):

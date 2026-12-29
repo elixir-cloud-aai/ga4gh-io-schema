@@ -107,10 +107,13 @@ meta-schema accepts.
 
 A few faults show only when values are checked, for example in a nested
 schema with the `$schema` of an older draft, whose keywords the validator
-doesn't check by the rules of that draft. `validate` accepts such a schema;
+doesn't check by the rules of that draft. `validate` accepts such a schema.
 [`wes-params`](wes-params.md), [`wes-validate`](wes-validate.md) and
-[`outputs`](outputs.md) then report an error that blames the schema, with the
-type of the exception behind it in parentheses:
+[`outputs`](outputs.md) report an error that blames the schema, with the type
+of the exception behind it in parentheses, once the check of the values gets
+to the faulty part; with other values, they may succeed. `wes-validate` also
+follows references in branches that the values don't use, and `outputs` also
+finds some malformed nested schemas that no value uses:
 
 ```text
 Validation Error: The values can't be checked: a part of the schema isn't a valid schema (TypeError).
@@ -133,6 +136,13 @@ mode. Where this differs from Python's `re`:
   (`^\w+$` rejects `"Zürich"`; use `\p{L}`).
 - Escapes that Unicode mode doesn't allow are errors, e.g., `\-` outside a
   character class, `\_`, or `{,3}` as a quantifier.
+- A lone surrogate, which JSON allows as an escape (`"\ud800"`), is a
+  character that `.` matches but `\p{L}` doesn't. The engine can't match
+  patterns that name surrogates (e.g., `[\ud800-\udfff]` or `\p{Cs}`) with
+  such a value: they count as not matching, unlike in JavaScript.
+
+The `regex` format of values follows the same rules: a value has it if it is
+a valid ECMA-262 regular expression in Unicode mode, without lone surrogates.
 
 A schema with a pattern that isn't valid in Unicode mode doesn't comply with
 the profile: `validate` rejects it (the `regex` format), and so do the

@@ -106,6 +106,11 @@ def test_additional_properties_keyword(
 #: errors as jsonschema's validator: ASCII patterns, no trailing newlines.
 SAME_AS_JSONSCHEMA: list[tuple[Any, Any]] = [
     ({"pattern": "^[a-z]+$"}, "Abc"),
+    ({"multipleOf": 0.1}, 0.3),
+    ({"multipleOf": 0.1}, 1e308),
+    ({"multipleOf": 0.5}, 10**20),
+    ({"multipleOf": 2}, 3),
+    ({"multipleOf": 2}, "3"),
     ({"additionalProperties": False}, {"a": 1}),
     ({"additionalProperties": False}, {"a": 1, "b": 2}),
     ({"patternProperties": {"^x": {}}, "additionalProperties": False}, {"y": 1}),
@@ -228,3 +233,30 @@ def test_is_pattern() -> None:
     assert is_pattern(1)
     assert not is_pattern("(")
     assert not is_pattern(r"^a\-b$")
+    assert not is_pattern("\ud800")
+
+
+@pytest.mark.parametrize(
+    ("pattern", "matches"),
+    [
+        ("^.$", True),
+        ("^[^a]$", True),
+        (r"\p{L}", False),
+        # XML characters, without the surrogates
+        (r"^[\u0020-\uD7FF\uE000-\uFFFD]*$", False),
+        # Not told apart from other characters: refused
+        (r"^[^\ud800-\udfff]*$", False),
+        (r"^[^\u{D800}-\u{dfff}]*$", False),
+        (r"^\P{Cs}*$", False),
+        (r"^\P{Surrogate}*$", False),
+    ],
+)
+def test_lone_surrogates(pattern: str, matches: bool) -> None:
+    """Test strings that JSON allows but the engine doesn't take.
+
+    Args:
+        pattern: The regular expression.
+        matches: Whether it matches a lone surrogate.
+    """
+    assert search(pattern, "\ud800") is matches
+    assert search(pattern, "\udfff") is matches

@@ -414,3 +414,8 @@ def _format_checker(validator_cls: type[Validator]) -> jsonschema.FormatChecker:
         "regex": (is_pattern, ()),
     }
     return checker
+
+
+#: Checks of ``format`` in values: those of draft 2020-12, with ``regex`` as
+#: ECMA-262.
+VALUES_FORMAT_CHECKER = _format_checker(jsonschema.Draft202012Validator)

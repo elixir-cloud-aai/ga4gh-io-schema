@@ -44,7 +44,6 @@ from typing import Any
 
 import jsonschema
 import mock_outputs
-from jsonschema.validators import Draft202012Validator
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
@@ -57,7 +56,7 @@ from ga4gh_io_schema.patterns import (
     search,
 )
 from ga4gh_io_schema.trs import find_primary_descriptor_path, find_schema_file
-from ga4gh_io_schema.validator import validate_schema
+from ga4gh_io_schema.validator import VALUES_FORMAT_CHECKER, validate_schema
 from ga4gh_io_schema.wes import (
     DEFAULT_ALLOWED_SCHEMES,
     FORBIDDEN_SCHEMES,
@@ -677,7 +676,7 @@ def _row_errors(
         TranslationError: If a fault of the schema prevents the check.
     """
     validator = ValuesValidator(
-        True, registry=registry, format_checker=Draft202012Validator.FORMAT_CHECKER
+        True, registry=registry, format_checker=VALUES_FORMAT_CHECKER
     )
     columns = _descend(hint[1], hint[0]["items"])[0]["properties"]
     # Without duplicates, in order
@@ -965,7 +964,7 @@ def validation_errors(schema: dict[str, Any], values: Any) -> list[dict[str, str
     validator = ValuesValidator(
         {"$ref": f"{uri}#/properties/inputs"},
         registry=registry,
-        format_checker=Draft202012Validator.FORMAT_CHECKER,
+        format_checker=VALUES_FORMAT_CHECKER,
     )
     with schema_faults(TranslationError):
         failures = sorted(validator.iter_errors(values), key=lambda e: list(e.path))

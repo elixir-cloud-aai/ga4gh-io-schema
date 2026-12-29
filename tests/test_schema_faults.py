@@ -6,7 +6,9 @@
 
 ``validate_schema`` accepts these schemas, but jsonschema can't check a value
 against them. The package and the host of the form report that as the error
-that they have for such a schema, not as whatever jsonschema raises.
+that they have for such a schema, not as whatever jsonschema raises. Values
+that are hard to check against a valid schema are no such fault: they get an
+ordinary error, or none.
 """
 
 import copy
@@ -251,6 +253,104 @@ def test_commands(
     status = main([command, "--schema", str(schema_file), option, str(document_file)])
     assert status == 1
     assert FAULT.format("TypeError") in capsys.readouterr().err
+
+
+LONE_SURROGATE = "\ud800"
+HUGE = 10**400
+
+
+def assert_checked(x: dict[str, Any], value: Any, valid: bool) -> None:
+    """Assert that every entry point checks a value, and with what result.
+
+    Args:
+        x: The schema of the input and the output.
+        value: The value.
+        valid: Whether the value is valid; if not, each entry point has to
+            give an error located at the value.
+    """
+    schema = io_schema(x)
+    errors = form_host.build_request(schema, {"x": value}, url=URL)[2]
+    run_log = {"state": "COMPLETE", "outputs": {"x": value}}
+    normalised = normalise_outputs(schema, run_log)
+    if valid:
+        assert build_run_request(schema, {"x": value}, URL)
+        assert from_workflow_params(schema, {"x": value}) == {"x": value}
+        assert (errors, normalised.errors) == ([], [])
+        return
+    with pytest.raises(TranslationError) as built:
+        build_run_request(schema, {"x": value}, URL)
+    with pytest.raises(WorkflowParamsError) as received:
+        from_workflow_params(schema, {"x": value})
+    assert (built.value.path, received.value.path) == (("x",), ("x",))
+    assert [error["pointer"] for error in errors] == ["/x"]
+    assert [error.output for error in normalised.errors] == ["x"]
+    messages = [
+        built.value.message,
+        received.value.message,
+        errors[0]["message"],
+        normalised.errors[0].message,
+    ]
+    assert not [message for message in messages if "can't be checked" in message]
+
+
+@pytest.mark.parametrize(
+    ("x", "value", "valid"),
+    [
+        pytest.param({"pattern": "^a"}, LONE_SURROGATE, False, id="pattern"),
+        pytest.param({"pattern": "^.$"}, LONE_SURROGATE, True, id="pattern-matches"),
+        pytest.param(
+            {"not": {"pattern": r"\.\."}},
+            f"..{LONE_SURROGATE}",
+            False,
+            id="not-pattern",
+        ),
+        pytest.param({"format": "regex"}, LONE_SURROGATE, False, id="regex"),
+        pytest.param({"format": "regex"}, "a{99999999999}", True, id="regex-count"),
+        pytest.param(
+            {"propertyNames": {"pattern": "^a"}}, {LONE_SURROGATE: 1}, False, id="names"
+        ),
+        pytest.param(
+            {"patternProperties": {"^a": True}, "additionalProperties": False},
+            {LONE_SURROGATE: 1},
+            False,
+            id="additional",
+        ),
+        pytest.param(
+            {"patternProperties": {"^a": True}, "unevaluatedProperties": False},
+            {f"a{LONE_SURROGATE}": 1},
+            True,
+            id="unevaluated",
+        ),
+        pytest.param({"multipleOf": 0.1}, HUGE, True, id="huge-multiple"),
+        pytest.param({"multipleOf": 0.3}, HUGE, False, id="huge-no-multiple"),
+        pytest.param({"multipleOf": HUGE}, 0.5, False, id="huge-divisor"),
+        pytest.param({"multipleOf": 0.5}, float("nan"), False, id="nan"),
+        pytest.param({"multipleOf": 0.5}, float("inf"), False, id="infinity"),
+        pytest.param({"multipleOf": 2}, float("-inf"), False, id="minus-infinity"),
+    ],
+)
+def test_values_that_are_hard_to_check(
+    x: dict[str, Any], value: Any, valid: bool
+) -> None:
+    """Test that a value never makes a valid schema look broken.
+
+    Args:
+        x: A valid schema.
+        value: A value on which jsonschema or the engine of regular
+            expressions raises.
+        valid: Whether the value is valid.
+    """
+    assert_checked(x, value, valid)
+
+
+def test_other_outputs_are_kept() -> None:
+    """Test that an odd output is removed alone if the run didn't complete."""
+    schema = io_schema({"type": "string", "pattern": "^a"})
+    schema["properties"]["outputs"]["properties"]["y"] = {"type": "integer"}
+    outputs = {"x": LONE_SURROGATE, "y": 1}
+    result = normalise_outputs(schema, {"state": "CANCELED", "outputs": outputs})
+    assert result.outputs == {"y": 1}
+    assert result.removed == {"x": LONE_SURROGATE}
 
 
 @pytest.mark.parametrize(
