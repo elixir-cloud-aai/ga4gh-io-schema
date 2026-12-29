@@ -377,6 +377,52 @@ def test_sample_sheets_of_the_host(cell: dict[str, Any]) -> None:
     assert errors == [{"pointer": "", "message": FAULT.format("TypeError")}]
 
 
+def test_engine_names_that_arent_unicode(tmp_path: Path) -> None:
+    """Test a name from the schema that no request can carry as UTF-8.
+
+    Args:
+        tmp_path: Pytest fixture providing a temporary directory.
+    """
+    name = f"p{LONE_SURROGATE}"
+    schema = io_schema({"type": "integer", "x-ga4gh-parameter": {"name": name}})
+    with pytest.raises(TranslationError, match="valid Unicode") as caught:
+        build_run_request(schema, {"x": 1}, URL)
+    assert caught.value.path == ("x",)
+    errors = form_host.build_request(schema, {"x": 1}, url=URL)[2]
+    assert errors == [{"pointer": "/x", "message": "The text isn't valid Unicode."}]
+
+    paths = [tmp_path / file for file in ("schema.json", "values.json", "out.json")]
+    for path, text in zip(
+        paths, (json.dumps(schema), '{"x": 1}', "before"), strict=True
+    ):
+        path.write_text(text, encoding="utf-8")
+    schema_file, values_file, output = map(str, paths)
+    command = ["wes-params", "--schema", schema_file, "--values", values_file]
+    assert main([*command, "--output", output]) == 1
+    assert paths[2].read_text(encoding="utf-8") == "before"
+
+
+@pytest.mark.parametrize("state", ["COMPLETE", "EXECUTOR_ERROR"])
+def test_output_names_that_arent_unicode(state: str) -> None:
+    """Test that such an output is reported by its name, and others are kept.
+
+    Args:
+        state: State of the run.
+    """
+    name = f"x{LONE_SURROGATE}"
+    schema = io_schema(True)
+    schema["properties"]["outputs"]["properties"][name] = {"type": "string"}
+    outputs = {name: "a", "x": 1}
+    result = normalise_outputs(schema, {"state": state, "outputs": outputs})
+    assert [(error.output, error.message) for error in result.errors] == [
+        (name, "The text isn't valid Unicode.")
+    ]
+    if state == "COMPLETE":
+        assert (result.outputs, result.removed) == (outputs, {})
+    else:
+        assert (result.outputs, result.removed) == ({"x": 1}, {name: "a"})
+
+
 @pytest.mark.parametrize(
     ("value", "reason"),
     [

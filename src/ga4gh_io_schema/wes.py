@@ -994,6 +994,9 @@ class _Translator:
         for key, value in values.items():
             scopes = self._expand(self._children(inputs, key, value, values), value)
             name = self._qualify(self._name(scopes, key))
+            if has_lone_surrogate(name):
+                # A name from the schema; the values were checked in `bind`
+                raise TranslationError(NOT_UNICODE, (key,))
             if name in names:
                 raise TranslationError(
                     f"Two inputs bind to the engine parameter '{name}'.", (key,)

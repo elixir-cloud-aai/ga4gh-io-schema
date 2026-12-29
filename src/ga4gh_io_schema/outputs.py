@@ -1131,6 +1131,8 @@ def _validate(schema: dict[str, Any], state: str, result: NormalisedOutputs) -> 
     """
     base, registry = _registry(schema)
     pointer = "#/properties/outputs"
+    # Names from the schema that no reference or pattern can hold
+    odd_names = {name for name in result.outputs if has_lone_surrogate(name)}
     if state == COMPLETE:
         wrapper: dict[str, Any] = {"$ref": base + pointer}
         if "outputs" not in schema.get("properties", {}):
@@ -1140,6 +1142,7 @@ def _validate(schema: dict[str, Any], state: str, result: NormalisedOutputs) -> 
             "properties": {
                 name: {"$ref": f"{base}{pointer}/properties/{_escape(name)}"}
                 for name in result.outputs
+                if name not in odd_names
             }
         }
     validator = _OutputsValidator(
@@ -1148,7 +1151,8 @@ def _validate(schema: dict[str, Any], state: str, result: NormalisedOutputs) -> 
     outputs, not_unicode = replace_lone_surrogates(result.outputs)
     errors = [
         jsonschema.exceptions.ValidationError(NOT_UNICODE, path=path)
-        for path in not_unicode
+        # Not the outputs object itself: its names are reported one by one
+        for path in [*((name,) for name in odd_names), *filter(None, not_unicode)]
     ]
     try:
         with schema_faults(NormalisationError):

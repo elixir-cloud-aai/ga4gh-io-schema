@@ -182,9 +182,11 @@ def _write(result: CommandResult, args: argparse.Namespace) -> None:
     if args.output == STDOUT:
         print(text)
         return
+    # Before the file is opened, so that a failure doesn't empty it
+    data = f"{text}\n".encode()
     try:
-        with open(args.output, "w", encoding="utf-8") as file:
-            file.write(f"{text}\n")
+        with open(args.output, "wb") as file:
+            file.write(data)
     except OSError as exc:
         raise CliError(ErrorKind.IO, f"Can't write - {exc}") from exc
 

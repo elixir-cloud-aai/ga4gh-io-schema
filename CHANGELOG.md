@@ -144,8 +144,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   are now accepted. (#192)
 - Text with a lone surrogate (`"\ud800"`), which JSON allows but UTF-8
   doesn't, is refused at its location in input values, `workflow_params`,
-  outputs and the form, whatever the schema. Before, it raised a
-  `UnicodeEncodeError` where the schema has a pattern, and passed elsewhere.
+  outputs and the form, whatever the schema, and so are engine names
+  (`x-ga4gh-parameter`) and names of outputs with one. Before, they raised a
+  `UnicodeEncodeError` in some places (e.g., under a pattern), and passed in
+  others.
   The normaliser of outputs reports paths with one, and malformed `file:`
   URIs, as unconverted or skipped instead of failing. (#192)
 - The normaliser of outputs and the host of the form check the `regex` format
