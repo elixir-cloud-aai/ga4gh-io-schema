@@ -26,7 +26,13 @@ from referencing import Registry, Resource
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 
-from ga4gh_io_schema.patterns import ValuesValidator, schema_faults
+from ga4gh_io_schema.patterns import (
+    NOT_UNICODE,
+    ValuesValidator,
+    has_lone_surrogate,
+    replace_lone_surrogates,
+    schema_faults,
+)
 from ga4gh_io_schema.references import DOCUMENT_URI
 from ga4gh_io_schema.validator import VALUES_FORMAT_CHECKER, validate_schema
 
@@ -602,8 +608,8 @@ def _check_segments(segments: tuple[str, ...]) -> None:
 
     Raises:
         _Unconvertible: If a segment is empty, ``.`` or ``..``, or contains a
-            backslash or a control character, or the first segment contains a
-            colon.
+            backslash, a control character or a lone surrogate, or the first
+            segment contains a colon.
     """
     for segment in segments:
         if not segment:
@@ -614,6 +620,8 @@ def _check_segments(segments: tuple[str, ...]) -> None:
             raise _Unconvertible("a backslash")
         if _CONTROL.search(segment):
             raise _Unconvertible("a control character")
+        if has_lone_surrogate(segment):
+            raise _Unconvertible("text that isn't valid Unicode")
     if ":" in segments[0]:
         raise _Unconvertible("a colon in the first segment")
 
@@ -931,10 +939,13 @@ def _file_uri_path(uri: str) -> str:
         The percent-decoded path.
 
     Raises:
-        _Unconvertible: If the URI names a host other than ``localhost``, or
-            has a query or fragment.
+        _Unconvertible: If the URI is malformed, names a host other than
+            ``localhost``, or has a query or fragment.
     """
-    parts = urlsplit(uri)
+    try:
+        parts = urlsplit(uri)
+    except ValueError as exc:
+        raise _Unconvertible("a malformed URI") from exc
     if parts.netloc not in ("", "localhost") or parts.query or parts.fragment:
         raise _Unconvertible("a file URI of another host, or with a query")
     if _BAD_ESCAPE.search(parts.path):
@@ -1134,19 +1145,21 @@ def _validate(schema: dict[str, Any], state: str, result: NormalisedOutputs) -> 
     validator = _OutputsValidator(
         wrapper, registry=registry, format_checker=VALUES_FORMAT_CHECKER
     )
+    outputs, not_unicode = replace_lone_surrogates(result.outputs)
+    errors = [
+        jsonschema.exceptions.ValidationError(NOT_UNICODE, path=path)
+        for path in not_unicode
+    ]
     try:
         with schema_faults(NormalisationError):
-            errors = sorted(
-                validator.iter_errors(result.outputs),
-                key=lambda e: list(map(str, e.path)),
-            )
+            errors.extend(validator.iter_errors(outputs))
     except Unresolvable as exc:
         raise NormalisationError(
             f"The IO schema references '{exc.ref}', which can't be resolved locally."
         ) from exc
-    for error in errors:
-        output = str(error.path[0]) if error.path else None
-        result.errors.append(OutputError(output, error.json_path, error.message))
+    for failure in sorted(errors, key=lambda e: list(map(str, e.path))):
+        output = str(failure.path[0]) if failure.path else None
+        result.errors.append(OutputError(output, failure.json_path, failure.message))
     if state != COMPLETE:
         result.conformance = PARTIAL
         for error in result.errors:

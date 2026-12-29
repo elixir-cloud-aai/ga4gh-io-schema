@@ -136,13 +136,14 @@ mode. Where this differs from Python's `re`:
   (`^\w+$` rejects `"Zürich"`; use `\p{L}`).
 - Escapes that Unicode mode doesn't allow are errors, e.g., `\-` outside a
   character class, `\_`, or `{,3}` as a quantifier.
-- A lone surrogate, which JSON allows as an escape (`"\ud800"`), is a
-  character that `.` matches but `\p{L}` doesn't. The engine can't match
-  patterns that name surrogates (e.g., `[\ud800-\udfff]` or `\p{Cs}`) with
-  such a value: they count as not matching, unlike in JavaScript.
+
+Text with a lone surrogate (half of a surrogate pair), which JSON allows as an
+escape (`"\ud800"`), can't be encoded as UTF-8 or matched. `wes-params`,
+`wes-validate`, `outputs` and the form refuse such a value at its location,
+whatever the schema.
 
 The `regex` format of values follows the same rules: a value has it if it is
-a valid ECMA-262 regular expression in Unicode mode, without lone surrogates.
+a valid ECMA-262 regular expression in Unicode mode.
 
 A schema with a pattern that isn't valid in Unicode mode doesn't comply with
 the profile: `validate` rejects it (the `regex` format), and so do the

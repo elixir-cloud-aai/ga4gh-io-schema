@@ -50,8 +50,10 @@ from referencing.jsonschema import DRAFT202012
 from sheets import MEDIA_TYPES, Attachment, SheetError, write_sheet
 
 from ga4gh_io_schema.patterns import (
+    NOT_UNICODE,
     PatternError,
     ValuesValidator,
+    replace_lone_surrogates,
     schema_faults,
     search,
 )
@@ -680,7 +682,10 @@ def _row_errors(
     )
     columns = _descend(hint[1], hint[0]["items"])[0]["properties"]
     # Without duplicates, in order
-    errors: dict[tuple[tuple[str | int, ...], str], None] = {}
+    rows, not_unicode = replace_lone_surrogates(rows)
+    errors: dict[tuple[tuple[str | int, ...], str], None] = {
+        (path, NOT_UNICODE): None for path in not_unicode
+    }
     with schema_faults(TranslationError):
         failures = sorted(
             validator.descend(rows, hint[0], resolver=hint[1]),
@@ -966,9 +971,10 @@ def validation_errors(schema: dict[str, Any], values: Any) -> list[dict[str, str
         registry=registry,
         format_checker=VALUES_FORMAT_CHECKER,
     )
+    values, not_unicode = replace_lone_surrogates(values)
     with schema_faults(TranslationError):
         failures = sorted(validator.iter_errors(values), key=lambda e: list(e.path))
-    errors: list[dict[str, str]] = []
+    errors = [_entry(path, NOT_UNICODE) for path in not_unicode]
     for error in failures:
         path = list(error.absolute_path)
         message = error_message(inputs, path) or error.message

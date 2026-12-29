@@ -179,8 +179,6 @@ def _write(result: CommandResult, args: argparse.Namespace) -> None:
         CliError: If the output file can't be written.
     """
     text = result.to_json() if args.json else result.text
-    # Lone surrogates, which JSON allows but UTF-8 doesn't, as JSON escapes
-    text = text.encode("utf-8", errors="backslashreplace").decode("utf-8")
     if args.output == STDOUT:
         print(text)
         return

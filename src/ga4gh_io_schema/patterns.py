@@ -14,9 +14,10 @@ JavaScript client rejects. :data:`ValuesValidator` matches ``pattern``,
 (regress, as check-jsonschema does), so that servers and clients agree on
 what a value matches; :func:`is_pattern` checks the ``regex`` format.
 
-A value never makes these checks raise: :func:`search` takes strings with a
-lone surrogate, which JSON allows but the engine doesn't, and ``multipleOf``
-takes numbers that jsonschema can't divide.
+The engine takes only strings that can be encoded as UTF-8. JSON also allows
+lone surrogates (``"\ud800"``), which no pattern can be checked on: callers
+refuse values with them before they check them, whatever the schema (see
+:func:`replace_lone_surrogates`).
 
 The keywords that match names follow jsonschema (4.26) and keep its error
 messages; ``tests/test_patterns.py`` compares them with jsonschema's.
@@ -47,18 +48,21 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers only
     # rename it.
     from jsonschema.validators import _Validator as _DescendingValidator
 
-__all__ = ["PatternError", "ValuesValidator", "is_pattern", "schema_faults", "search"]
+__all__ = [
+    "NOT_UNICODE",
+    "PatternError",
+    "ValuesValidator",
+    "has_lone_surrogate",
+    "is_pattern",
+    "replace_lone_surrogates",
+    "schema_faults",
+    "search",
+]
 
 # Half of a surrogate pair without the other half
 _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
-# A code point that is no character: like a surrogate, it is matched by `.`
-# and negated classes, but it is no letter, digit, space or XML character
-_STAND_IN = "\uffff"
-# What a pattern tells surrogates apart with: an escape or a Unicode property
-_NAMES_SURROGATES = re.compile(
-    r"\\u(?:\{0*)?d[89a-f]|\bCs\b|\bSurrogate\b", re.IGNORECASE
-)
-_draft_multiple_of = jsonschema.Draft202012Validator.VALIDATORS["multipleOf"]
+#: Message for a string with a lone surrogate, or an object with such a key.
+NOT_UNICODE = "The text isn't valid Unicode."
 
 
 class PatternError(ValueError):
@@ -117,20 +121,59 @@ def _compile(pattern: str) -> regress.Regex:
         ) from exc
 
 
-def search(pattern: str, string: str) -> bool:
-    r"""Check whether an ECMA-262 regular expression matches part of a string.
+def has_lone_surrogate(string: str) -> bool:
+    """Check whether a string can't be encoded as UTF-8.
 
-    The engine takes only strings that can be encoded as UTF-8. A lone
-    surrogate, which JSON and JavaScript allow, is matched as another code
-    point that isn't a character, with the same result as in JavaScript for
-    most patterns. A pattern that names surrogates (e.g.,
-    ``[\ud800-\udfff]``) never matches such a string; other differences are
-    ``\p{Cn}``, ``\p{Assigned}`` and back references that compare two
-    surrogates.
+    Args:
+        string: The string.
+
+    Returns:
+        Whether the string has a lone surrogate.
+    """
+    return not string.isascii() and _LONE_SURROGATE.search(string) is not None
+
+
+def replace_lone_surrogates(value: Any) -> tuple[Any, list[tuple[str | int, ...]]]:
+    """Find the strings that no pattern can be checked on.
+
+    Args:
+        value: A value, JSON.
+
+    Returns:
+        The value with each lone surrogate replaced by U+FFFD, so that the
+        rest of it can be checked, and the locations of the strings that had
+        one. A key with one counts for its object. The caller has to refuse
+        the value if there are any.
+    """
+    found: list[tuple[str | int, ...]] = []
+
+    def replace(item: Any, path: tuple[str | int, ...]) -> Any:
+        if isinstance(item, str) and has_lone_surrogate(item):
+            found.append(path)
+            return _LONE_SURROGATE.sub("\ufffd", item)
+        if isinstance(item, list):
+            return [replace(child, (*path, i)) for i, child in enumerate(item)]
+        if isinstance(item, dict):
+            if any(isinstance(key, str) and has_lone_surrogate(key) for key in item):
+                found.append(path)
+                item = {
+                    _LONE_SURROGATE.sub("\ufffd", key)
+                    if isinstance(key, str)
+                    else key: m
+                    for key, m in item.items()
+                }
+            return {key: replace(child, (*path, key)) for key, child in item.items()}
+        return item
+
+    return replace(value, ()), found
+
+
+def search(pattern: str, string: str) -> bool:
+    """Check whether an ECMA-262 regular expression matches part of a string.
 
     Args:
         pattern: The regular expression.
-        string: The string.
+        string: The string, without lone surrogates.
 
     Returns:
         Whether the pattern matches anywhere in the string, as ``pattern``
@@ -139,13 +182,7 @@ def search(pattern: str, string: str) -> bool:
     Raises:
         PatternError: If the pattern isn't a valid ECMA-262 regular expression.
     """
-    regex = _compile(pattern)
-    try:
-        return regex.find(string) is not None
-    except UnicodeEncodeError:
-        if _NAMES_SURROGATES.search(pattern):
-            return False
-        return regex.find(_LONE_SURROGATE.sub(_STAND_IN, string)) is not None
+    return _compile(pattern).find(string) is not None
 
 
 def is_pattern(instance: object) -> bool:
@@ -199,11 +236,11 @@ def _plural(names: list[str], verb: str) -> str:
 def _multiple_of(
     validator: _DescendingValidator, divisor: Any, instance: Any, schema: dict[str, Any]
 ) -> Iterator[jsonschema.ValidationError]:
-    """Validate ``multipleOf`` for every number.
+    """Validate ``multipleOf``, also if the quotient is too large for a float.
 
-    As jsonschema does, but numbers that it can't divide as floating-point
-    numbers are divided exactly, as they are written in decimal; and a number
-    that isn't finite, which JSON doesn't have, is no multiple.
+    As jsonschema does, but such a quotient is calculated exactly, from the
+    numbers as they are written in decimal; and a number that isn't finite,
+    which JSON doesn't have, is no multiple.
 
     Args:
         validator: The validator.
@@ -214,15 +251,24 @@ def _multiple_of(
     Yields:
         An error if the instance is a number that isn't a multiple.
     """
+    if not validator.is_type(instance, "number"):
+        return
     if isinstance(instance, float) and not math.isfinite(instance):
         failed = True
     else:
         try:
-            yield from _draft_multiple_of(validator, divisor, instance, schema)
-            return
+            if isinstance(divisor, float):
+                quotient = instance / divisor
+                failed = not quotient.is_integer()
+                exact = math.isfinite(quotient)
+            else:
+                failed = bool(instance % divisor)
+                exact = True
         except OverflowError:
-            quotient = Fraction(str(instance)) / Fraction(str(divisor))
-            failed = quotient.denominator != 1
+            exact = False
+        if not exact:
+            fraction = Fraction(str(instance)) / Fraction(str(divisor))
+            failed = fraction.denominator != 1
     if failed:
         yield jsonschema.ValidationError(f"{instance!r} is not a multiple of {divisor}")
 
@@ -416,7 +462,7 @@ def _unevaluated_properties(
 
 
 #: Draft 2020-12 validator that matches patterns with ECMA-262 semantics, and
-#: checks ``multipleOf`` for numbers of any size.
+#: checks ``multipleOf`` also where the quotient is too large for a float.
 ValuesValidator = jsonschema.validators.extend(
     jsonschema.Draft202012Validator,
     {

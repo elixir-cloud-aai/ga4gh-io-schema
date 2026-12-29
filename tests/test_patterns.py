@@ -9,7 +9,13 @@ from typing import Any
 import jsonschema
 import pytest
 
-from ga4gh_io_schema.patterns import PatternError, ValuesValidator, is_pattern, search
+from ga4gh_io_schema.patterns import (
+    PatternError,
+    ValuesValidator,
+    is_pattern,
+    replace_lone_surrogates,
+    search,
+)
 
 
 def errors(schema: dict[str, Any], instance: Any) -> list[str]:
@@ -107,7 +113,6 @@ def test_additional_properties_keyword(
 SAME_AS_JSONSCHEMA: list[tuple[Any, Any]] = [
     ({"pattern": "^[a-z]+$"}, "Abc"),
     ({"multipleOf": 0.1}, 0.3),
-    ({"multipleOf": 0.1}, 1e308),
     ({"multipleOf": 0.5}, 10**20),
     ({"multipleOf": 2}, 3),
     ({"multipleOf": 2}, "3"),
@@ -236,27 +241,20 @@ def test_is_pattern() -> None:
     assert not is_pattern("\ud800")
 
 
-@pytest.mark.parametrize(
-    ("pattern", "matches"),
-    [
-        ("^.$", True),
-        ("^[^a]$", True),
-        (r"\p{L}", False),
-        # XML characters, without the surrogates
-        (r"^[\u0020-\uD7FF\uE000-\uFFFD]*$", False),
-        # Not told apart from other characters: refused
-        (r"^[^\ud800-\udfff]*$", False),
-        (r"^[^\u{D800}-\u{dfff}]*$", False),
-        (r"^\P{Cs}*$", False),
-        (r"^\P{Surrogate}*$", False),
-    ],
-)
-def test_lone_surrogates(pattern: str, matches: bool) -> None:
-    """Test strings that JSON allows but the engine doesn't take.
+@pytest.mark.parametrize("huge", [1e308, 10**308, 10**309, 10**400])
+def test_multiples_of_any_magnitude(huge: float) -> None:
+    """Test numbers whose quotient is too large for a float.
 
     Args:
-        pattern: The regular expression.
-        matches: Whether it matches a lone surrogate.
+        huge: A multiple of 0.1, but not of 0.3.
     """
-    assert search(pattern, "\ud800") is matches
-    assert search(pattern, "\udfff") is matches
+    assert errors({"multipleOf": 0.1}, huge) == []
+    assert errors({"multipleOf": 0.3}, huge) == [f"{huge!r} is not a multiple of 0.3"]
+
+
+def test_replace_lone_surrogates() -> None:
+    """Test that strings and keys are found, and valid text is kept."""
+    value = {"a": ["\ud800", "\U0001f600", 1], "b": {"x\udfff": "\ud83d"}}
+    replaced, found = replace_lone_surrogates(value)
+    assert replaced == {"a": ["\ufffd", "\U0001f600", 1], "b": {"x\ufffd": "\ufffd"}}
+    assert found == [("a", 0), ("b",), ("b", "x\ufffd")]

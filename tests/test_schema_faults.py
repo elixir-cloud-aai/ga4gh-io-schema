@@ -282,13 +282,13 @@ def assert_checked(x: dict[str, Any], value: Any, valid: bool) -> None:
     with pytest.raises(WorkflowParamsError) as received:
         from_workflow_params(schema, {"x": value})
     assert (built.value.path, received.value.path) == (("x",), ("x",))
-    assert [error["pointer"] for error in errors] == ["/x"]
-    assert [error.output for error in normalised.errors] == ["x"]
+    assert {error["pointer"] for error in errors} == {"/x"}
+    assert {error.location for error in normalised.errors} == {"$.x"}
     messages = [
         built.value.message,
         received.value.message,
-        errors[0]["message"],
-        normalised.errors[0].message,
+        *(error["message"] for error in errors),
+        *(error.message for error in normalised.errors),
     ]
     assert not [message for message in messages if "can't be checked" in message]
 
@@ -297,29 +297,26 @@ def assert_checked(x: dict[str, Any], value: Any, valid: bool) -> None:
     ("x", "value", "valid"),
     [
         pytest.param({"pattern": "^a"}, LONE_SURROGATE, False, id="pattern"),
-        pytest.param({"pattern": "^.$"}, LONE_SURROGATE, True, id="pattern-matches"),
+        # Whatever the schema does with the pattern, or without one
         pytest.param(
-            {"not": {"pattern": r"\.\."}},
-            f"..{LONE_SURROGATE}",
-            False,
-            id="not-pattern",
+            {"not": {"pattern": r"[\ud800-\udfff]"}}, LONE_SURROGATE, False, id="not"
         ),
+        pytest.param(
+            {"pattern": r"^[\u0000-\uD7FF\uE000-\uFFFF]*$"},
+            LONE_SURROGATE,
+            False,
+            id="pattern-without-surrogates",
+        ),
+        pytest.param({"type": "string"}, LONE_SURROGATE, False, id="no-pattern"),
         pytest.param({"format": "regex"}, LONE_SURROGATE, False, id="regex"),
+        pytest.param({"format": "relative-json-pointer"}, "\u00b21", False, id="int"),
+        pytest.param({"pattern": "^.$"}, "\U0001f600", True, id="surrogate-pair"),
         pytest.param({"format": "regex"}, "a{99999999999}", True, id="regex-count"),
         pytest.param(
-            {"propertyNames": {"pattern": "^a"}}, {LONE_SURROGATE: 1}, False, id="names"
-        ),
-        pytest.param(
-            {"patternProperties": {"^a": True}, "additionalProperties": False},
+            {"patternProperties": {r"[\ud800-\udfff]": False}},
             {LONE_SURROGATE: 1},
             False,
-            id="additional",
-        ),
-        pytest.param(
-            {"patternProperties": {"^a": True}, "unevaluatedProperties": False},
-            {f"a{LONE_SURROGATE}": 1},
-            True,
-            id="unevaluated",
+            id="key",
         ),
         pytest.param({"multipleOf": 0.1}, HUGE, True, id="huge-multiple"),
         pytest.param({"multipleOf": 0.3}, HUGE, False, id="huge-no-multiple"),
@@ -378,6 +375,55 @@ def test_sample_sheets_of_the_host(cell: dict[str, Any]) -> None:
     request, attachments, errors = form_host.build_request(schema, values, url=URL)
     assert (request, attachments) == (None, [])
     assert errors == [{"pointer": "", "message": FAULT.format("TypeError")}]
+
+
+@pytest.mark.parametrize(
+    ("value", "reason"),
+    [
+        (f"a{LONE_SURROGATE}", "text that isn't valid Unicode"),
+        (f"file:///wd/{LONE_SURROGATE}", "text that isn't valid Unicode"),
+        ("file://[a", "a malformed URI"),
+        ("file://\u2100/x", "a malformed URI"),
+    ],
+)
+def test_files_that_cant_be_uris(value: str, reason: str) -> None:
+    """Test that a path or URI that can't be converted is reported alone.
+
+    Args:
+        value: The reported value.
+        reason: Why it can't be converted.
+    """
+    schema = io_schema({"type": "string", "x-ga4gh-file": {"kind": "file"}})
+    result = normalise_outputs(
+        schema,
+        {"state": "COMPLETE", "outputs": {"x": value}},
+        output_dir="s3://b/o",
+        local_dir="/wd",
+        files=[f"a{LONE_SURROGATE}", "b"],
+    )
+    assert [item.reason for item in result.unconverted] == [reason]
+    assert [item.reason for item in result.skipped_files] == [
+        "text that isn't valid Unicode"
+    ]
+    assert result.unmatched_files == ["s3://b/o/b"]
+
+
+def test_text_of_sample_sheets_that_isnt_unicode() -> None:
+    """Test that the host locates such a cell, also under a pattern."""
+    cell = {"type": "string", "pattern": "^a"}
+    row = {"type": "object", "properties": {"sample": cell}}
+    schema = io_schema(
+        {
+            "type": "string",
+            "x-ga4gh-file": {"kind": "file", "mediaType": "text/csv"},
+            "x-ga4gh-tabular-schema": {"type": "array", "items": row},
+        }
+    )
+    values = {"x": [{"sample": f"a{LONE_SURROGATE}"}]}
+    errors = form_host.build_request(schema, values, url=URL)[2]
+    assert errors == [
+        {"pointer": "/x/0/sample", "message": "The text isn't valid Unicode."}
+    ]
 
 
 def test_errors_that_callers_get_already() -> None:

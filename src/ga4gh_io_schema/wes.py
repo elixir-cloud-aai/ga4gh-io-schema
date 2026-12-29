@@ -32,7 +32,13 @@ from referencing import Registry
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 
-from ga4gh_io_schema.patterns import ValuesValidator, schema_faults, search
+from ga4gh_io_schema.patterns import (
+    NOT_UNICODE,
+    ValuesValidator,
+    has_lone_surrogate,
+    schema_faults,
+    search,
+)
 from ga4gh_io_schema.references import DOCUMENT_URI
 from ga4gh_io_schema.validator import (
     VALUES_FORMAT_CHECKER,
@@ -1786,8 +1792,9 @@ def _non_json(value: Any) -> tuple[str, Path] | None:
 
     Returns:
         The error message and the location of the first such part (depth
-        first): an object with a key that isn't a string, a number that
-        isn't finite, a container that contains itself, or a value of
+        first): an object with a key that isn't a string, a string or a key
+        with a lone surrogate (JSON, but not UTF-8), a number that isn't
+        finite, a container that contains itself, or a value of
         another type than JSON has (e.g., a tuple); or ``None`` if there is
         none.
     """
@@ -1803,6 +1810,8 @@ def _non_json(value: Any) -> tuple[str, Path] | None:
             ancestors.discard(id(item))
             done.add(id(item))
             continue
+        if isinstance(item, str) and has_lone_surrogate(item):
+            return NOT_UNICODE, path
         if item is None or isinstance(item, (str, bool, int)):
             continue
         if isinstance(item, float):
@@ -1816,6 +1825,8 @@ def _non_json(value: Any) -> tuple[str, Path] | None:
         if isinstance(item, dict):
             if not all(isinstance(key, str) for key in item):
                 return _NON_STRING_KEYS, path
+            if any(map(has_lone_surrogate, item)):
+                return NOT_UNICODE, path
             children = [((*path, key), child) for key, child in item.items()]
         else:
             children = [((*path, index), child) for index, child in enumerate(item)]

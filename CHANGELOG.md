@@ -136,13 +136,18 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   out (e.g., a `TypeError`), and the host closed the connection. Other errors
   stay as they are. (#192)
 - Values that the validator couldn't check against a valid schema get an
-  ordinary result, with the location of the value if it is refused: strings
-  with a lone surrogate (`"\ud800"`) where the schema has a pattern or the
-  `regex` format, and numbers too large to divide as floating-point numbers,
-  or NaN and infinity in outputs, where it has `multipleOf`. Before, they
-  raised an unexpected exception (e.g., `UnicodeEncodeError`). The commands
-  write lone surrogates in their results as JSON escapes instead of failing.
-  (#192)
+  ordinary result, with the location of the value if it is refused, instead of
+  an unexpected exception (e.g., `OverflowError`): numbers whose quotient
+  is too large for a float, and NaN and infinity in outputs, with
+  `multipleOf`; and strings on which the check of a `format` raised, for
+  example `relative-json-pointer`. Huge multiples (e.g., `1e308` of `0.1`)
+  are now accepted. (#192)
+- Text with a lone surrogate (`"\ud800"`), which JSON allows but UTF-8
+  doesn't, is refused at its location in input values, `workflow_params`,
+  outputs and the form, whatever the schema. Before, it raised a
+  `UnicodeEncodeError` where the schema has a pattern, and passed elsewhere.
+  The normaliser of outputs reports paths with one, and malformed `file:`
+  URIs, as unconverted or skipped instead of failing. (#192)
 - The normaliser of outputs and the host of the form check the `regex` format
   as ECMA-262 regular expressions, as run requests do, not with Python's
   `re`: for example, `\p{L}` is valid and `(?P<name>a)` isn't. (#192)

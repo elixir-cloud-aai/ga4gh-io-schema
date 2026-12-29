@@ -133,34 +133,6 @@ def test_writes_json_on_one_line(capsys: pytest.CaptureFixture[str]) -> None:
     assert json.loads(out) == read(CWL / "values.json")
 
 
-def test_writes_lone_surrogates_as_escapes(tmp_path: Path) -> None:
-    """Test values that JSON allows but UTF-8 can't encode.
-
-    Args:
-        tmp_path: Pytest fixture providing a temporary directory.
-    """
-    params = read(WDL / "workflow_params.json")
-    key = next(key for key, value in params.items() if isinstance(value, str))
-    params[key] = "\ud800"
-    schema = read(WDL / "schema.json")
-    name = key.rpartition(".")[2]
-    schema["properties"]["inputs"]["properties"][name] = {"type": "string"}
-    output = tmp_path / "values.json"
-    status = main(
-        [
-            "wes-validate",
-            "--schema",
-            str(write(tmp_path / "schema.json", schema)),
-            "--params",
-            str(write(tmp_path / "params.json", params)),
-            "--output",
-            str(output),
-        ]
-    )
-    assert status == 0
-    assert "\ud800" in read(output).values()
-
-
 def test_reports_errors_with_pointer(capsys: pytest.CaptureFixture[str]) -> None:
     """Test that errors name their JSON Pointer into ``workflow_params``.
 
