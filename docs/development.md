@@ -317,14 +317,16 @@ Read the Docs (`.readthedocs.yaml`) runs `uv sync --locked --extra docs`
 into its environment. Both fail if the lock doesn't match
 `pyproject.toml`. uv has the same version in all three places: in
 `uv.lock` (a dev dependency), in the image's tag and in
-`.readthedocs.yaml`, where Dependabot doesn't update it; a test fails
-until they agree. As in CI, the package itself is built with the newest
-hatchling that `build-system` allows (uv doesn't lock build
-dependencies).
+`.readthedocs.yaml`; a test fails until they agree. Dependabot doesn't
+propose new versions of uv, except for security updates of the lock:
+update all three by hand when a release of `astral-sh/setup-uv`, which
+installs uv in CI, ships the checksums of a newer version. As in CI, the
+package itself is built with the newest hatchling that `build-system`
+allows (uv doesn't lock build dependencies).
 
 Dependabot updates the lock, the actions of the workflows, the
-JavaScript validators of `tests/js/`, the images of the prototype (pinned
-to digests) and the pre-commit hooks once a month
+JavaScript validators of `tests/js/`, the Python image of the prototype
+(pinned to a digest) and the pre-commit hooks once a month
 (`.github/dependabot.yml`).
 
 ## Code quality and security (pre-commit)

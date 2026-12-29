@@ -655,9 +655,9 @@ PINNED_IMAGE = re.compile(r"\S+@sha256:[0-9a-f]{64}")
 def test_prototype_image_installs_pinned_versions() -> None:
     """Test that the image of the prototype installs only pinned versions.
 
-    Its images are pinned to digests (Dependabot updates them), and the
-    package and its dependencies come from ``uv.lock``, as in CI, which
-    ``.dockerignore`` lets into the build context.
+    Its images are pinned to digests, and the package and its dependencies
+    come from ``uv.lock``, as in CI, which ``.dockerignore`` lets into the
+    build context.
     """
     dockerfile = (REPO_ROOT / "prototype" / "Dockerfile").read_text("utf-8")
     images = re.findall(r"^FROM\s+(\S+)", dockerfile, re.M)
@@ -769,10 +769,10 @@ def test_read_the_docs_installs_the_lock() -> None:
         for match in re.findall(r"\buv==([0-9]+\.[0-9]+\.[0-9]+)", step)
     }
     assert any("uv sync --locked --extra docs" in step for step in jobs["install"])
-    # The uv of the image (whose tag Dependabot updates) and of the lock (a
-    # dev dependency, also updated by Dependabot): an older uv may not read
-    # a lock written by a newer one. Not where the lock was resolved again for
-    # the lowest versions (the CI job "Test (lowest dependencies)")
+    # The uv of the image and of the lock (a dev dependency), all updated by
+    # hand (see .github/dependabot.yml): an older uv may not read a lock
+    # written by a newer one. Not where the lock was resolved again for the
+    # lowest versions (the CI job "Test (lowest dependencies)")
     lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text("utf-8"))
     if "resolution-mode" not in lock.get("options", {}):
         locked = {item["version"] for item in lock["package"] if item["name"] == "uv"}
