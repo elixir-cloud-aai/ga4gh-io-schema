@@ -4,6 +4,8 @@
 
 """Tests for the ECMA-262 patterns of :mod:`ga4gh_io_schema.patterns`."""
 
+import tracemalloc
+from collections.abc import Callable
 from typing import Any
 
 import jsonschema
@@ -16,6 +18,7 @@ from ga4gh_io_schema.patterns import (
     is_pattern,
     search,
 )
+from ga4gh_io_schema.wes import _non_json, _placeholder
 
 
 def errors(schema: dict[str, Any], instance: Any) -> list[str]:
@@ -263,6 +266,9 @@ def test_multiples_of_any_magnitude(huge: float) -> None:
         (5e-324, 1e308, True),
         (2, 3.0, False),
         (2, 4.0, True),
+        # `1e400` in the schema
+        (float("inf"), 3, False),
+        (float("inf"), 0, True),
         (0.5, True, True),
     ],
 )
@@ -297,3 +303,32 @@ def test_find_lone_surrogates_at_any_depth() -> None:
     cycle: list[Any] = ["\ud800"]
     cycle.append(cycle)
     assert find_lone_surrogates(cycle) == [(0,)]
+
+
+@pytest.mark.parametrize(
+    "search_value", [find_lone_surrogates, _non_json, _placeholder]
+)
+def test_wide_and_deep_values_need_little_memory(
+    search_value: Callable[[Any], object],
+) -> None:
+    """Test that the memory doesn't grow with the depth times the width.
+
+    With a location for each of the items, this value took more than 300 MB.
+
+    Args:
+        search_value: Searches a value without recursion.
+    """
+    value: list[Any] = [1] * 20_000
+    for _ in range(2_000):
+        value = [value]
+    tracemalloc.start()
+    try:
+        assert not search_value(value)
+        assert tracemalloc.get_traced_memory()[1] < 30_000_000
+    finally:
+        tracemalloc.stop()
+
+
+def test_find_lone_surrogates_is_limited() -> None:
+    """Test that the number of locations is limited."""
+    assert find_lone_surrogates(["\ud800"] * 1_000) == [(i,) for i in range(100)]

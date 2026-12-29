@@ -819,6 +819,9 @@ def _find_files(value: Any, schemas: list[_Scope], found: set[str]) -> None:
         schemas: All schemas that apply to it (see :func:`_applied`).
         found: Set that the strings are added to.
     """
+    if not schemas:
+        # Nor to anything in the value, however deep it is
+        return
     if isinstance(value, str):
         if any("x-ga4gh-file" in schema for schema, _ in schemas):
             found.add(value)
@@ -1165,13 +1168,19 @@ def _validate(schema: dict[str, Any], state: str, result: NormalisedOutputs) -> 
         for name, paths in not_unicode.items()
         for path in paths
     ]
+    # For an error that prevents the report
+    located = ", ".join(error.json_path for error in errors)
+    located = f" Text that isn't valid Unicode: {located}" if located else ""
     try:
         with schema_faults(NormalisationError):
             errors.extend(validator.iter_errors(outputs))
     except Unresolvable as exc:
         raise NormalisationError(
             f"The IO schema references '{exc.ref}', which can't be resolved locally."
+            f"{located}"
         ) from exc
+    except NormalisationError as exc:
+        raise NormalisationError(f"{exc}{located}") from exc.__cause__
     for failure in sorted(errors, key=lambda e: list(map(str, e.path))):
         output = str(failure.path[0]) if failure.path else None
         result.errors.append(OutputError(output, failure.json_path, failure.message))

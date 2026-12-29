@@ -34,8 +34,11 @@ from referencing.jsonschema import DRAFT202012
 
 from ga4gh_io_schema.patterns import (
     NOT_UNICODE,
+    Link,
     ValuesValidator,
     has_lone_surrogate,
+    members,
+    path_of,
     schema_faults,
     search,
 )
@@ -1803,39 +1806,38 @@ def _non_json(value: Any) -> tuple[str, Path] | None:
     """
     # Each item, with whether its children were checked, and the ids of the
     # containers on its path
-    stack: list[tuple[Any, Path, bool]] = [(value, (), False)]
+    stack: list[tuple[Any, Link | None, bool]] = [(value, None, False)]
     ancestors: set[int] = set()
     # Containers checked completely (they may be shared)
     done: set[int] = set()
     while stack:
-        item, path, leaving = stack.pop()
+        item, link, leaving = stack.pop()
         if leaving:
             ancestors.discard(id(item))
             done.add(id(item))
             continue
         if isinstance(item, str) and has_lone_surrogate(item):
-            return NOT_UNICODE, path
+            return NOT_UNICODE, path_of(link)
         if item is None or isinstance(item, (str, bool, int)):
             continue
         if isinstance(item, float):
             if not math.isfinite(item):
-                return _NON_JSON, path
+                return _NON_JSON, path_of(link)
             continue
         if not isinstance(item, (dict, list)) or id(item) in ancestors:
-            return _NON_JSON, path
+            return _NON_JSON, path_of(link)
         if id(item) in done:
             continue
         if isinstance(item, dict):
             if not all(isinstance(key, str) for key in item):
-                return _NON_STRING_KEYS, path
+                return _NON_STRING_KEYS, path_of(link)
             if any(map(has_lone_surrogate, item)):
-                return NOT_UNICODE, path
-            children = [((*path, key), child) for key, child in item.items()]
-        else:
-            children = [((*path, index), child) for index, child in enumerate(item)]
+                return NOT_UNICODE, path_of(link)
         ancestors.add(id(item))
-        stack.append((item, path, True))
-        stack.extend((child, location, False) for location, child in reversed(children))
+        stack.append((item, link, True))
+        stack.extend(
+            (child, (link, key), False) for key, child in reversed(members(item))
+        )
     return None
 
 
@@ -1851,14 +1853,14 @@ def _placeholder(value: Any) -> Path | None:
         value, or of the member whose key it is; or ``None`` if there is
         none.
     """
-    stack: list[tuple[Any, Path]] = [(value, ())]
+    stack: list[tuple[Any, Link | None]] = [(value, None)]
     # Containers checked already (they may be shared)
     seen: set[int] = set()
     while stack:
-        item, path = stack.pop()
+        item, link = stack.pop()
         if isinstance(item, str):
             if _NEXTFLOW_PLACEHOLDER in item:
-                return path
+                return path_of(link)
             continue
         if not isinstance(item, (dict, list)) or id(item) in seen:
             continue
@@ -1866,11 +1868,8 @@ def _placeholder(value: Any) -> Path | None:
         if isinstance(item, dict):
             for key in item:
                 if _NEXTFLOW_PLACEHOLDER in key:
-                    return (*path, key)
-            children = [((*path, key), child) for key, child in item.items()]
-        else:
-            children = [((*path, index), child) for index, child in enumerate(item)]
-        stack.extend((child, location) for location, child in reversed(children))
+                    return (*path_of(link), key)
+        stack.extend((child, (link, key)) for key, child in reversed(members(item)))
     return None
 
 

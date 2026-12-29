@@ -35,7 +35,7 @@ import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from fractions import Fraction
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeAlias
 
 import jsonschema
 import regress
@@ -49,12 +49,16 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers only
     from jsonschema.validators import _Validator as _DescendingValidator
 
 __all__ = [
+    "MAX_LOCATIONS",
     "NOT_UNICODE",
+    "Link",
     "PatternError",
     "ValuesValidator",
     "find_lone_surrogates",
     "has_lone_surrogate",
     "is_pattern",
+    "members",
+    "path_of",
     "schema_faults",
     "search",
 ]
@@ -63,6 +67,12 @@ __all__ = [
 _LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 #: Message for a string with a lone surrogate, or an object with such a key.
 NOT_UNICODE = "The text isn't valid Unicode."
+#: Number of locations of such text that are reported for a value.
+MAX_LOCATIONS = 100
+
+#: The key or index of a part of a value, with the link of its container. A
+#: path for each part would take memory by the depth times the width.
+Link: TypeAlias = tuple[Any, str | int]
 
 
 class PatternError(ValueError):
@@ -133,6 +143,37 @@ def has_lone_surrogate(string: str) -> bool:
     return not string.isascii() and _LONE_SURROGATE.search(string) is not None
 
 
+def members(container: dict[Any, Any] | list[Any]) -> list[tuple[Any, Any]]:
+    """List the members of an object or the items of an array.
+
+    Args:
+        container: The object or array.
+
+    Returns:
+        The keys or indexes, with the values.
+    """
+    return list(
+        container.items() if isinstance(container, dict) else enumerate(container)
+    )
+
+
+def path_of(link: Link | None) -> tuple[str | int, ...]:
+    """Build the location of a part of a value.
+
+    Args:
+        link: The key or index of the part, linked to that of its container;
+            ``None`` for the value itself.
+
+    Returns:
+        The keys and indexes that lead to the part.
+    """
+    path: list[str | int] = []
+    while link is not None:
+        link, key = link
+        path.append(key)
+    return tuple(reversed(path))
+
+
 def find_lone_surrogates(value: Any) -> list[tuple[str | int, ...]]:
     """Find the text of a value that no pattern can be checked on.
 
@@ -140,31 +181,28 @@ def find_lone_surrogates(value: Any) -> list[tuple[str | int, ...]]:
         value: A value, JSON, nested to any depth.
 
     Returns:
-        The locations of the strings with a lone surrogate, depth first. A
-        key with one counts for its object, which isn't searched further.
-        Callers refuse a value if there are any, and don't validate it.
+        The locations of the strings with a lone surrogate, depth first, up
+        to :data:`MAX_LOCATIONS`. A key with one counts for its object, which
+        isn't searched further. Callers refuse a value if there are any, and don't validate it.
     """
     found: list[tuple[str | int, ...]] = []
-    stack: list[tuple[Any, tuple[str | int, ...]]] = [(value, ())]
+    stack: list[tuple[Any, Link | None]] = [(value, None)]
     # Containers searched already (they may be shared, or contain themselves)
     seen: set[int] = set()
-    while stack:
-        item, path = stack.pop()
+    while stack and len(found) < MAX_LOCATIONS:
+        item, link = stack.pop()
         if isinstance(item, str):
             if has_lone_surrogate(item):
-                found.append(path)
+                found.append(path_of(link))
             continue
         if not isinstance(item, (dict, list)) or id(item) in seen:
             continue
         seen.add(id(item))
         if isinstance(item, dict):
             if any(isinstance(key, str) and has_lone_surrogate(key) for key in item):
-                found.append(path)
+                found.append(path_of(link))
                 continue
-            children = [((*path, key), child) for key, child in item.items()]
-        else:
-            children = [((*path, index), child) for index, child in enumerate(item)]
-        stack.extend((child, location) for location, child in reversed(children))
+        stack.extend((child, (link, key)) for key, child in reversed(members(item)))
     return found
 
 
@@ -239,8 +277,8 @@ def _multiple_of(
     """Validate ``multipleOf`` exactly.
 
     jsonschema divides floating-point numbers, so that rounding refuses 0.3 as
-    a multiple of 0.1, and large numbers raise. Here, the numbers are divided
-    as they are written in decimal. A number that isn't finite, which JSON
+    a multiple of 0.1, and large numbers raise. Here, the shortest decimal
+    forms of the numbers are divided, as Python writes them. A number that isn't finite, which JSON
     doesn't have, is no multiple.
 
     Args:
@@ -256,6 +294,9 @@ def _multiple_of(
         return
     if isinstance(instance, float) and not math.isfinite(instance):
         failed = True
+    elif isinstance(divisor, float) and math.isinf(divisor):
+        # Too large for a float (e.g., `1e400`): divides only 0
+        failed = instance != 0
     elif isinstance(instance, (int, float)) and (
         isinstance(instance, float) or isinstance(divisor, float)
     ):

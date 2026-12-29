@@ -507,7 +507,26 @@ def test_deeply_nested_values_that_the_schema_ignores() -> None:
     deep: list[Any] = []
     for _ in range(5_000):
         deep = [deep]
-    assert form_host.validation_errors(io_schema(True), {"x": deep}) == []
+    schema = io_schema(True)
+    assert form_host.validation_errors(schema, {"x": deep}) == []
+    run_log = {"state": "COMPLETE", "outputs": {"x": deep}}
+    assert normalise_outputs(schema, run_log).errors == []
+    run_log["outputs"] = {"x": [LONE_SURROGATE, deep]}
+    located = [error.location for error in normalise_outputs(schema, run_log).errors]
+    assert located == ["$.x[0]"]
+
+
+def test_a_fault_of_another_output_names_odd_text() -> None:
+    """Test that the error for the schema also has the location of such text."""
+    schema = io_schema(DRAFT_3)
+    schema["properties"]["outputs"]["properties"]["y"] = True
+    outputs = {"x": 1, "y": LONE_SURROGATE}
+    with pytest.raises(NormalisationError) as caught:
+        normalise_outputs(schema, {"state": "COMPLETE", "outputs": outputs})
+    assert str(caught.value) == (
+        f"{FAULT.format('TypeError')} Text that isn't valid Unicode: $.y"
+    )
+    assert isinstance(caught.value.__cause__, TypeError)
 
 
 @pytest.mark.parametrize(

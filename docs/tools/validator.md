@@ -144,8 +144,9 @@ whatever the schema, and don't report other errors until it is corrected;
 `outputs` still checks each of the other outputs, but not rules for all outputs
 together, such as `required`.
 
-`multipleOf` is exact: numbers are divided as they are written in decimal, so
-0.3 is a multiple of 0.1. Validators that divide floating-point numbers, such
+`multipleOf` is checked with decimal numbers, so 0.3 is a multiple of 0.1.
+Numbers with a fraction or an exponent are read as floating-point numbers
+before, which keep about 17 digits. Validators that divide floating-point numbers, such
 as jsonschema and many JavaScript ones, may refuse it.
 
 The `regex` format of values follows the same rules: a value has it if it is
