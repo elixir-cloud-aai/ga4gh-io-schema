@@ -289,12 +289,14 @@ class TranslationError(ValueError):
     """Input values can't be translated into ``workflow_params``.
 
     Raised if the values aren't valid against the schema, if a file
-    reference breaks the rules for its values, or if the schema has no
-    engine binding that can be used.
+    reference breaks the rules for its values, if the schema has no engine
+    binding that can be used, or if the schema has a reference that can't be
+    resolved locally or another fault that prevents the check of the values.
 
     Attributes:
         message: Description of the error, without the offending value.
-        path: Location of the offending value in the input values, if any.
+        path: Location of the offending value in the input values, if any;
+            empty for a fault of the schema.
     """
 
     def __init__(self, message: str, path: Sequence[str | int] = ()) -> None:
@@ -341,7 +343,9 @@ class WorkflowParamsError(TranslationError):
     (e.g., ``/variant_calling.input_bam``), and the location of a CWL file
     value ends with ``location`` (or ``path``). The message is the schema's
     ``x-ga4gh-error-message`` where it covers the failure, or else one built
-    from the keyword that failed; it doesn't repeat the value.
+    from the keyword that failed. If a fault of the schema prevents the check,
+    the message blames the schema, and there is no location. It never repeats
+    the value.
     """
 
 
@@ -1113,8 +1117,7 @@ class _Translator:
             if index == last and schema is error.schema:
                 return list(chain)
             if isinstance(schema.get("$ref"), str) and references < _MAX_REFERENCES:
-                resolved = current.resolver.lookup(schema["$ref"])
-                target = _Scope(resolved.contents, resolved.resolver)
+                target = self._target(current)
                 stack.append((target, index, (*chain, target.schema), references + 1))
             if index >= last:
                 continue
@@ -1227,8 +1230,7 @@ class _Translator:
                     if name in value
                 )
             if isinstance(schema.get("$ref"), str):
-                resolved = scope.resolver.lookup(schema["$ref"])
-                queue.append(_Scope(resolved.contents, resolved.resolver))
+                queue.append(self._target(scope))
             queue.extend(
                 self._descend(scope, sub) for sub in _subschemas(schema, "allOf")
             )
@@ -1268,8 +1270,7 @@ class _Translator:
             seen.add(id(schema))
             found.append(scope)
             if isinstance(schema.get("$ref"), str):
-                resolved = scope.resolver.lookup(schema["$ref"])
-                queue.append(_Scope(resolved.contents, resolved.resolver))
+                queue.append(self._target(scope))
             for keyword in ("allOf", "anyOf", "oneOf"):
                 queue.extend(
                     self._descend(scope, sub) for sub in _subschemas(schema, keyword)
@@ -1394,6 +1395,26 @@ class _Translator:
         if not matched and "additionalProperties" in schema:
             children.append(self._descend(scope, schema["additionalProperties"]))
         return children
+
+    @staticmethod
+    def _target(scope: _Scope) -> _Scope:
+        """Follow the ``$ref`` of a schema.
+
+        Args:
+            scope: The schema, with a ``$ref``.
+
+        Returns:
+            The schema that it refers to.
+
+        Raises:
+            TranslationError: If the reference can't be followed, e.g., a
+                pointer through a string.
+            referencing.exceptions.Unresolvable: If the reference can't be
+                resolved locally.
+        """
+        with schema_faults(TranslationError):
+            resolved = scope.resolver.lookup(scope.schema["$ref"])
+        return _Scope(resolved.contents, resolved.resolver)
 
     @staticmethod
     def _descend(scope: _Scope, schema: Any) -> _Scope:

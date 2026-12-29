@@ -10,7 +10,9 @@ that they have for such a schema, not as whatever jsonschema raises.
 """
 
 import copy
+import json
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import form_host
@@ -19,6 +21,7 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import UnknownType
 from referencing.exceptions import Unresolvable
 
+from ga4gh_io_schema.cli import main
 from ga4gh_io_schema.outputs import NormalisationError, normalise_outputs
 from ga4gh_io_schema.patterns import PatternError, schema_faults
 from ga4gh_io_schema.validator import load_profile, validate_schema
@@ -143,6 +146,34 @@ def test_incoming_run_requests(schema: dict[str, Any], cause: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "pointer", ["/title/foo", "/allOf/x", "/type/foo"], ids=lambda p: p.strip("/")
+)
+@pytest.mark.parametrize("unused", [False, True], ids=["direct", "unused-else"])
+def test_references_that_cant_be_followed(pointer: str, unused: bool) -> None:
+    """Test references into the profile that no lookup can follow.
+
+    A server looks up the references of every branch, also of those that no
+    value uses, to collect the keys of the inputs.
+
+    Args:
+        pointer: Pointer through a string or to a name in an array.
+        unused: Whether the reference is in a branch that never applies.
+    """
+    reference: dict[str, Any] = {"$ref": f"{PROFILE}#{pointer}"}
+    schema = io_schema({"if": True, "else": reference} if unused else reference)
+    with pytest.raises(WorkflowParamsError) as caught:
+        from_workflow_params(schema, {"x": VALUE})
+    assert caught.value.message == FAULT.format("ValueError")
+    assert caught.value.path == ()
+    if unused:
+        assert build_run_request(schema, {"x": VALUE}, URL)
+    else:
+        with pytest.raises(TranslationError) as built:
+            build_run_request(schema, {"x": VALUE}, URL)
+        assert built.value.message == FAULT.format("ValueError")
+
+
+@pytest.mark.parametrize(
     ("schema", "cause"),
     [
         pytest.param(OLDER_DRAFT, "TypeError", id="older-draft"),
@@ -183,6 +214,43 @@ def test_host(schema: dict[str, Any], cause: str) -> None:
     request, _, errors = form_host.build_request(schema, {"x": VALUE}, url=URL)
     assert request is None
     assert errors == [{"pointer": "", "message": FAULT.format(cause)}]
+
+
+@pytest.mark.parametrize(
+    ("command", "option", "document"),
+    [
+        pytest.param("wes-params", "--values", {"x": VALUE}, id="wes-params"),
+        pytest.param("wes-validate", "--params", {"x": VALUE}, id="wes-validate"),
+        pytest.param(
+            "outputs",
+            "--run-log",
+            {"state": "COMPLETE", "outputs": {"x": VALUE}},
+            id="outputs",
+        ),
+    ],
+)
+def test_commands(
+    command: str,
+    option: str,
+    document: dict[str, Any],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Test that the commands exit with status 1 and blame the schema.
+
+    Args:
+        command: Name of the command.
+        option: Its option for the document to check.
+        document: The document.
+        tmp_path: Pytest fixture providing a temporary directory.
+        capsys: Pytest fixture capturing standard output and error.
+    """
+    schema_file, document_file = tmp_path / "schema.json", tmp_path / "document.json"
+    schema_file.write_text(json.dumps(OLDER_DRAFT), encoding="utf-8")
+    document_file.write_text(json.dumps(document), encoding="utf-8")
+    status = main([command, "--schema", str(schema_file), option, str(document_file)])
+    assert status == 1
+    assert FAULT.format("TypeError") in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
