@@ -5,8 +5,8 @@
 # One image for the parts of the prototype (a proof of concept, not a
 # product): the host of the form and the TRS stub. Build it from the root of
 # the repository (see compose.yaml); .dockerignore keeps the context to the
-# files below. Both images are pinned to digests, which Dependabot updates
-# (`.github/dependabot.yml`).
+# files below. Both images are pinned to digests; Dependabot updates that of
+# Python, uv is updated by hand (`.github/dependabot.yml`).
 
 # uv, which installs the versions of `uv.lock`, as CI does; only mounted
 # while installing, so that it doesn't end up in the image
