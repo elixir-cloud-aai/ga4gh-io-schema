@@ -105,6 +105,20 @@ of [Validator](../specification/conformance.md#validator) allows a validator
 to refuse them, as an exception to accepting every document that the
 meta-schema accepts.
 
+A few faults show only when values are checked, for example in a nested
+schema with the `$schema` of an older draft, whose keywords the validator
+doesn't check by the rules of that draft. `validate` accepts such a schema.
+[`wes-params`](wes-params.md), [`wes-validate`](wes-validate.md) and
+[`outputs`](outputs.md) report an error that blames the schema, with the type
+of the exception behind it in parentheses, once the check of the values gets
+to the faulty part; with other values, they may succeed. `wes-validate` also
+follows references in branches that the values don't use, and `outputs` also
+finds some malformed nested schemas that no value uses:
+
+```text
+Validation Error: The values can't be checked: a part of the schema isn't a valid schema (TypeError).
+```
+
 ## Patterns of values
 
 Input and output values are matched with ECMA-262 semantics, as JavaScript
@@ -122,6 +136,23 @@ mode. Where this differs from Python's `re`:
   (`^\w+$` rejects `"Zürich"`; use `\p{L}`).
 - Escapes that Unicode mode doesn't allow are errors, e.g., `\-` outside a
   character class, `\_`, or `{,3}` as a quantifier.
+
+Text with a lone surrogate (half of a surrogate pair), which JSON allows as an
+escape (`"\ud800"`), can't be encoded as UTF-8 or matched. `wes-params`,
+`wes-validate`, `outputs` and the form refuse such a value at its location,
+whatever the schema, and don't report other errors until it is corrected;
+`outputs` still checks each of the other outputs, but not rules for all outputs
+together, such as `required`. The form reports up to 100 locations of such text,
+`wes-params` and `wes-validate` the first one, and `outputs` the first one of
+each output.
+
+`multipleOf` is checked with decimal numbers, so 0.3 is a multiple of 0.1.
+Numbers with a fraction or an exponent are read as floating-point numbers
+before, which keep about 17 digits. Validators that divide floating-point numbers, such
+as jsonschema and many JavaScript ones, may refuse it.
+
+The `regex` format of values follows the same rules: a value has it if it is
+a valid ECMA-262 regular expression in Unicode mode.
 
 A schema with a pattern that isn't valid in Unicode mode doesn't comply with
 the profile: `validate` rejects it (the `regex` format), and so do the

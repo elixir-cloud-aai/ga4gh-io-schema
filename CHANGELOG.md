@@ -127,6 +127,38 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A fault of an IO schema that shows only when values are checked, for example
+  in a nested schema with the `$schema` of an older draft, gives an error that
+  blames the schema: a `TranslationError` from `build_run_request()`, a
+  `WorkflowParamsError` from `from_workflow_params()`, a `NormalisationError`
+  from `normalise_outputs()`, an error of the request in the host of the form,
+  and exit status 1 of the commands. Before, whatever the check raised came
+  out (e.g., a `TypeError`), and the host closed the connection. Other errors
+  stay as they are. (#192)
+- Values that the validator couldn't check against a valid schema get an
+  ordinary result, with the location of the value if it is refused, instead of
+  an unexpected exception (e.g., `OverflowError`): large numbers, and NaN and
+  infinity in outputs, with `multipleOf`; and strings on which the check of a
+  `format` raised, for example `relative-json-pointer`. (#192)
+- `multipleOf` divides decimal numbers, not floating-point numbers: 0.3 and
+  `1e308` are now multiples of 0.1, and `5e-324` is no longer one of `1e308`.
+  (#192)
+- Text with a lone surrogate (`"\ud800"`), which JSON allows but UTF-8
+  doesn't, is refused at its location in input values, `workflow_params`,
+  outputs and the form, whatever the schema, and so are engine names
+  (`x-ga4gh-parameter`) and names of outputs with one. The rest of such a value
+  isn't validated, but the other outputs are. Up to 100 locations of such text
+  are reported in the form, the first one for a run request, and the first one
+  of each output. Before, it raised a
+  `UnicodeEncodeError` in some places (e.g., under a pattern), and passed in
+  others. The normaliser of outputs reports paths with one, and malformed
+  `file:` URIs, as unconverted or skipped instead of failing. (#192)
+- The checks of input values for what isn't JSON, and for `${` in Nextflow
+  values, no longer take memory by the depth of the values times their width
+  (several GB for 1 MB of nested arrays). (#192)
+- The normaliser of outputs and the host of the form check the `regex` format
+  as ECMA-262 regular expressions, as run requests do, not with Python's
+  `re`: for example, `\p{L}` is valid and `(?P<name>a)` isn't. (#192)
 - The reference output normaliser converts values behind `allOf` if exactly
   one of its branches gives them a shape, for example a file reference in
   `$defs` with a `title` next to `allOf`. Before, a local path was kept, and

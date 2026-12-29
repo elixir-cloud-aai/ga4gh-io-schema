@@ -154,6 +154,20 @@ def test_validate_leaves_output_file_alone_on_error(tmp_path: Path) -> None:
     assert not output.exists()
 
 
+def test_text_that_cant_be_encoded_leaves_output_file_alone(tmp_path: Path) -> None:
+    """Test that the output file isn't emptied if the result isn't UTF-8.
+
+    Args:
+        tmp_path: Pytest fixture providing a temporary directory.
+    """
+    output = tmp_path / "result.txt"
+    output.write_text("before", encoding="utf-8")
+    args = argparse.Namespace(json=False, output=str(output))
+    with pytest.raises(UnicodeEncodeError):
+        app._write(CommandResult(text="\ud800"), args)
+    assert output.read_text(encoding="utf-8") == "before"
+
+
 def test_unwritable_output_is_an_io_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

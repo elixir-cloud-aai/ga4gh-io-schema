@@ -100,9 +100,11 @@ and bindings that can't be used are validation errors (exit status 1). The
 location of an error in the values is the JSON path of the offending value
 in the input values (e.g., `$.fastqs[1]`); errors of the schema itself say
 so ("The schema doesn't comply with the GA4GH IO Profile: …") and name the
-location in the schema. Where the schema has an `x-ga4gh-error-message` for
-the failing value, the message is that text. Messages about file references
-don't repeat the value.
+location in the schema. A fault of the schema that shows only when values
+are checked has no location (see [Targets of
+references](validator.md#targets-of-references)). Where the schema has an
+`x-ga4gh-error-message` for the failing value, the message is that text.
+Messages about file references don't repeat the value.
 
 ## Python API
 

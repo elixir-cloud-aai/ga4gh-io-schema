@@ -14,18 +14,32 @@ JavaScript client rejects. :data:`ValuesValidator` matches ``pattern``,
 (regress, as check-jsonschema does), so that servers and clients agree on
 what a value matches; :func:`is_pattern` checks the ``regex`` format.
 
+The engine takes only strings that can be encoded as UTF-8. JSON also allows
+lone surrogates (``"\ud800"``), which no pattern can be checked on: callers
+refuse values with them before they check them, whatever the schema (see
+:func:`find_lone_surrogates`).
+
 The keywords that match names follow jsonschema (4.26) and keep its error
 messages; ``tests/test_patterns.py`` compares them with jsonschema's.
+
+:func:`schema_faults` goes around each use of :data:`ValuesValidator` with an
+IO schema: jsonschema raises whatever it meets (e.g., ``TypeError``) if a part
+of the schema that ``validate_schema`` can't check isn't a valid schema.
 """
 
 from __future__ import annotations
 
 import functools
+import math
+import re
 from collections.abc import Iterator
-from typing import TYPE_CHECKING, Any
+from contextlib import contextmanager
+from fractions import Fraction
+from typing import TYPE_CHECKING, Any, TypeAlias
 
 import jsonschema
 import regress
+from referencing.exceptions import Unresolvable
 
 if TYPE_CHECKING:  # pragma: no cover - for type checkers only
     # The type of the validators that jsonschema creates, with `descend`,
@@ -34,11 +48,66 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers only
     # rename it.
     from jsonschema.validators import _Validator as _DescendingValidator
 
-__all__ = ["PatternError", "ValuesValidator", "is_pattern", "search"]
+__all__ = [
+    "MAX_LOCATIONS",
+    "NOT_UNICODE",
+    "Link",
+    "PatternError",
+    "ValuesValidator",
+    "find_lone_surrogates",
+    "has_lone_surrogate",
+    "is_pattern",
+    "members",
+    "path_of",
+    "schema_faults",
+    "search",
+]
+
+# Half of a surrogate pair without the other half
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+#: Message for a string with a lone surrogate, or an object with such a key.
+NOT_UNICODE = "The text isn't valid Unicode."
+#: Number of locations of such text to report for input values.
+MAX_LOCATIONS = 100
+
+#: The key or index of a part of a value, with the link of its container. A
+#: path for each part would take memory by the depth times the width.
+Link: TypeAlias = tuple[Any, str | int]
 
 
 class PatternError(ValueError):
     """A schema has a pattern that isn't a valid ECMA-262 regular expression."""
+
+
+@contextmanager
+def schema_faults(error: type[Exception]) -> Iterator[None]:
+    """Blame the schema for unexpected exceptions while values are checked.
+
+    Only for the check itself: anything else in the block would be taken for
+    a fault of the schema, too.
+
+    Args:
+        error: The exception that callers expect for such a schema; made from
+            the message only.
+
+    Yields:
+        Nothing; the check runs inside.
+
+    Raises:
+        error: If the check raises any other exception than those that callers
+            handle: this one, ``RecursionError``, ``Unresolvable`` and
+            :class:`PatternError`, which pass. The message names the type of
+            the exception only, as its text may quote the value.
+    """
+    try:
+        yield
+    except (error, RecursionError, Unresolvable, PatternError):
+        raise
+    except Exception as exc:
+        raise error(
+            "The values can't be checked: a part of the schema isn't a valid "
+            f"schema ({type(exc).__name__})."
+        ) from exc
 
 
 @functools.lru_cache(maxsize=1024)
@@ -56,10 +125,87 @@ def _compile(pattern: str) -> regress.Regex:
     """
     try:
         return regress.Regex(pattern, flags="u")
-    except regress.RegressError as exc:
+    except (regress.RegressError, UnicodeEncodeError) as exc:
         raise PatternError(
             f"The pattern {pattern!r} isn't a valid ECMA-262 regular expression."
         ) from exc
+
+
+def has_lone_surrogate(string: str) -> bool:
+    """Check whether a string can't be encoded as UTF-8.
+
+    Args:
+        string: The string.
+
+    Returns:
+        Whether the string has a lone surrogate.
+    """
+    return not string.isascii() and _LONE_SURROGATE.search(string) is not None
+
+
+def members(container: dict[Any, Any] | list[Any]) -> list[tuple[Any, Any]]:
+    """List the members of an object or the items of an array.
+
+    Args:
+        container: The object or array.
+
+    Returns:
+        The keys or indexes, with the values.
+    """
+    return list(
+        container.items() if isinstance(container, dict) else enumerate(container)
+    )
+
+
+def path_of(link: Link | None) -> tuple[str | int, ...]:
+    """Build the location of a part of a value.
+
+    Args:
+        link: The key or index of the part, linked to that of its container;
+            ``None`` for the value itself.
+
+    Returns:
+        The keys and indexes that lead to the part.
+    """
+    path: list[str | int] = []
+    while link is not None:
+        link, key = link
+        path.append(key)
+    return tuple(reversed(path))
+
+
+def find_lone_surrogates(
+    value: Any, limit: int = MAX_LOCATIONS
+) -> list[tuple[str | int, ...]]:
+    """Find the text of a value that no pattern can be checked on.
+
+    Args:
+        value: A value, JSON, nested to any depth.
+        limit: Number of locations to stop at.
+
+    Returns:
+        The locations of the strings with a lone surrogate, depth first. A key with one counts for its object, which
+        isn't searched further. Callers refuse a value if there are any, and don't validate it.
+    """
+    found: list[tuple[str | int, ...]] = []
+    stack: list[tuple[Any, Link | None]] = [(value, None)]
+    # Containers searched already (they may be shared, or contain themselves)
+    seen: set[int] = set()
+    while stack and len(found) < limit:
+        item, link = stack.pop()
+        if isinstance(item, str):
+            if has_lone_surrogate(item):
+                found.append(path_of(link))
+            continue
+        if not isinstance(item, (dict, list)) or id(item) in seen:
+            continue
+        seen.add(id(item))
+        if isinstance(item, dict):
+            if any(isinstance(key, str) and has_lone_surrogate(key) for key in item):
+                found.append(path_of(link))
+                continue
+        stack.extend((child, (link, key)) for key, child in reversed(members(item)))
+    return found
 
 
 def search(pattern: str, string: str) -> bool:
@@ -67,7 +213,7 @@ def search(pattern: str, string: str) -> bool:
 
     Args:
         pattern: The regular expression.
-        string: The string.
+        string: The string, without lone surrogates.
 
     Returns:
         Whether the pattern matches anywhere in the string, as ``pattern``
@@ -87,7 +233,7 @@ def is_pattern(instance: object) -> bool:
 
     Returns:
         Whether the instance isn't a string, or is a valid ECMA-262 regular
-        expression in Unicode mode.
+        expression in Unicode mode, without lone surrogates.
     """
     if not isinstance(instance, str):
         return True
@@ -125,6 +271,43 @@ def _plural(names: list[str], verb: str) -> str:
     plural = {"was": "were", "does": "do"}[verb]
     joined = ", ".join(repr(name) for name in names)
     return f"{joined} {verb if len(names) == 1 else plural}"
+
+
+def _multiple_of(
+    validator: _DescendingValidator, divisor: Any, instance: Any, schema: dict[str, Any]
+) -> Iterator[jsonschema.ValidationError]:
+    """Validate ``multipleOf`` exactly.
+
+    jsonschema divides floating-point numbers, so that rounding refuses 0.3 as
+    a multiple of 0.1, and large numbers raise. Here, the shortest decimal
+    forms of the numbers are divided, as Python writes them. A number that isn't finite, which JSON
+    doesn't have, is no multiple.
+
+    Args:
+        validator: The validator.
+        divisor: The value of the keyword.
+        instance: The instance.
+        schema: The schema that holds the keyword.
+
+    Yields:
+        An error if the instance is a number that isn't a multiple.
+    """
+    if not validator.is_type(instance, "number"):
+        return
+    if isinstance(instance, float) and not math.isfinite(instance):
+        failed = True
+    elif isinstance(divisor, float) and math.isinf(divisor):
+        # Too large for a float (e.g., `1e400`): divides only 0
+        failed = instance != 0
+    elif isinstance(instance, (int, float)) and (
+        isinstance(instance, float) or isinstance(divisor, float)
+    ):
+        quotient = Fraction(repr(instance)) / Fraction(repr(divisor))
+        failed = quotient.denominator != 1
+    else:
+        failed = bool(instance % divisor)
+    if failed:
+        yield jsonschema.ValidationError(f"{instance!r} is not a multiple of {divisor}")
 
 
 def _pattern(
@@ -315,10 +498,12 @@ def _unevaluated_properties(
     yield jsonschema.ValidationError(message)
 
 
-#: Draft 2020-12 validator that matches patterns with ECMA-262 semantics.
+#: Draft 2020-12 validator that matches patterns with ECMA-262 semantics, and
+#: checks ``multipleOf`` exactly.
 ValuesValidator = jsonschema.validators.extend(
     jsonschema.Draft202012Validator,
     {
+        "multipleOf": _multiple_of,
         "pattern": _pattern,
         "patternProperties": _pattern_properties,
         "additionalProperties": _additional_properties,
