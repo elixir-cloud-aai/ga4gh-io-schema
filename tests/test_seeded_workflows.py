@@ -224,13 +224,14 @@ def test_host_builds_run_requests_from_the_stub() -> None:
         for directory in SEEDED:
             schema = read_json(directory / "ga4gh-io.schema.json")
             block = schema["x-ga4gh-workflow"]
-            loaded, workflow_url = form_host.load_trs_schema(
+            loaded, workflow_url, _ = form_host.load_trs_schema(
                 url,
                 block["trs_tool_id"],
                 block["trs_version_id"],
                 block["descriptor_type"],
             )
             assert loaded == schema
+            assert workflow_url is not None
             assert workflow_url.endswith(
                 f"/PLAIN_{block['descriptor_type']}/descriptor/"
                 f"{block['primary_descriptor_path']}"

@@ -186,7 +186,8 @@ valid run request, in its panel. The host posts the request to
 `WES_URL`, nothing is ever sent; the banner under the header says so.
 
 **What it shows:** the request is a plain WES `RunRequest`; any WES that
-can fetch the `workflow_url` can run it. A sheet that you filled in goes
+can fetch the `workflow_url` can run it. For Conquest, which can't, set
+`WES_PROFILE` (see below). A sheet that you filled in goes
 along as `workflow_attachment`, so that run also needs a WES that passes
 attachments to the engine; some servers drop them, for example, Conquest
 ([anuragxxd/conquest#21](https://github.com/anuragxxd/conquest/issues/21)).
@@ -233,6 +234,18 @@ Environment variables change the stack, without changing a file:
   The WES must be able to fetch the `workflow_url`, so use it with a
   `TRS_URL` that the WES can reach: the stub is reachable only inside the
   stack.
+- `WES_PROFILE=conquest`: for a `WES_URL` that is a Conquest instance, which
+  runs workflows from GitHub, not from TRS URLs. The run request then names
+  the GitHub repository, the commit and the main workflow file, taken from
+  the URL that the TRS has for the primary descriptor (see [Run requests for
+  Conquest](form.md#run-requests-for-conquest)). It works only with a
+  `TRS_URL` whose descriptors have GitHub URLs at a full commit SHA, as
+  `register.py` of the [end-to-end demo](demo.md) registers them. The
+  workflows of the stub have none, so the host refuses them with an error.
+  This is a workaround until Conquest runs workflows from TRS URLs
+  ([anuragxxd/conquest#22](https://github.com/anuragxxd/conquest/issues/22),
+  [anuragxxd/conquest#23](https://github.com/anuragxxd/conquest/issues/23)),
+  and can be removed then. Empty, the default, means a plain WES request.
 - `WES_TOKEN` or `WES_TOKEN_FILE`: a bearer token for a WES that checks
   access tokens, or the path of a file inside the `host` container that
   holds one (mount it, e.g., as a Compose secret in an override file). The
@@ -241,10 +254,11 @@ Environment variables change the stack, without changing a file:
   the host sends no credentials, and the WES must accept anonymous runs.
   A token in the environment expires and has to be renewed by hand
   (restart the stack); a portal sends the token of the logged-in user
-  instead. `make demo` clears both, as it clears `TRS_URL` and `WES_URL`,
-  so that the local demo never sends anything.
+  instead.
 
-Both URLs are fetched from inside the `host` container, where `127.0.0.1`
+`make demo` clears all of them, so that the local demo never sends anything.
+
+`TRS_URL` and `WES_URL` are fetched from inside the `host` container, where `127.0.0.1`
 and `localhost` are the container itself, not your machine. A TRS or WES
 that runs on your machine (e.g., a local TRS-Filer) needs an address that
 the container can reach, such as the machine's address on the network, or
@@ -260,6 +274,15 @@ them on another port.
 ```bash
 TRS_URL=https://trs.example.org/ga4gh/trs/v2 \
   WES_URL=https://wes.example.org/ga4gh/wes/v1 \
+  docker compose -f prototype/compose.yaml up --detach --build --wait
+```
+
+For a Conquest instance that checks tokens, set the token in the environment
+first (`WES_TOKEN`, see above), then:
+
+```bash
+TRS_URL=https://trs.example.org/ga4gh/trs/v2 \
+  WES_URL=https://conquest.example.org/ga4gh/wes/v1 WES_PROFILE=conquest \
   docker compose -f prototype/compose.yaml up --detach --build --wait
 ```
 

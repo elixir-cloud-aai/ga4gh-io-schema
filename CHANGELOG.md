@@ -50,6 +50,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `https` only (or `http` to a loopback name). The token never reaches the
   page, the host's API or its output; `make demo` still sends nothing.
   (#151)
+- The host of the form can build run requests for Conquest, which runs
+  workflows from GitHub at a commit and not from TRS URLs: `--wes-profile
+  conquest` (or `WES_PROFILE=conquest`) sets the repository, the commit and
+  the main workflow file from the URL of the primary descriptor in TRS, and
+  refuses any other URL than one of a file on GitHub at a full commit SHA.
+  Without the profile, run requests don't change. `examples/demo/conquest.py`
+  shares the code, and now names the main workflow file by the workflow type
+  (also `NFL` and `SMK`); it refuses requests of other types. (#152)
 - The demo page has two tabs under the header: Inputs, with the form and
   the run request as before, and Outputs, for mock outputs (#162).
   The tabs follow the ARIA tab pattern (arrow keys, Home, End) and the open

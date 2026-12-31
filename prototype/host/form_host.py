@@ -18,8 +18,10 @@ request; only if it is given the URL of a WES, it also submits it there on
 request and shows the run id and state. A bearer token for the WES, if it
 needs one, comes from the environment (``WES_TOKEN``, or a file named by
 ``WES_TOKEN_FILE``; see :func:`read_token`); it is sent to the WES only, over
-``https`` only, and never reaches the page. With ``--mock-outputs-dir``, it
-also serves mock outputs of the seeded workflows (see ``mock_outputs.py``).
+``https`` only, and never reaches the page. With ``--wes-profile conquest``,
+run requests take the form that Conquest needs (see
+:func:`load_wes_profile`). With ``--mock-outputs-dir``, it also serves mock
+outputs of the seeded workflows (see ``mock_outputs.py``).
 
 Run it with ``python prototype/host/form_host.py`` and open
 http://127.0.0.1:8000/.
@@ -27,6 +29,7 @@ http://127.0.0.1:8000/.
 
 import argparse
 import http.client
+import importlib
 import json
 import os
 import re
@@ -36,11 +39,11 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections import deque
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import jsonschema
 import mock_outputs
@@ -72,6 +75,8 @@ from ga4gh_io_schema.workflow import check_workflow
 HERE = Path(__file__).resolve().parent
 #: The schema of the end-to-end demo, the default.
 DEMO_SCHEMA = HERE.parents[1] / "examples" / "demo" / "ga4gh-io.schema.json"
+#: Directory of the demo scripts, for ``--wes-profile`` only.
+DEMO_DIR = DEMO_SCHEMA.parent
 #: Files of the form, by URL path: file name and media type.
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -119,8 +124,8 @@ NO_WORKFLOW_URL = (
 #: Name of the environment variable with the bearer token of the WES, as
 #: ``examples/demo/conquest.py`` reads it. The rules for sending it mirror
 #: those of ``examples/demo/demo_http.py`` on purpose, without importing
-#: it: the host imports the standard library and this package only, and
-#: runs without the demo scripts on its path.
+#: it: without ``--wes-profile``, the host imports the standard library and
+#: this package only, and runs without the demo scripts.
 TOKEN_ENV = "WES_TOKEN"
 #: Name of the environment variable with the path of a file that holds the
 #: token, e.g., a mounted secret.
@@ -130,6 +135,32 @@ TOKEN_FILE_ENV = "WES_TOKEN_FILE"
 BEARER_TOKEN = re.compile(r"[A-Za-z0-9\-._~+/]+=*")
 #: What the token is replaced with where an answer of the WES quotes it.
 REDACTED = "[redacted]"
+
+#: Name of the environment variable with the default of ``--wes-profile``.
+WES_PROFILE_ENV = "WES_PROFILE"
+#: Servers that need another request than the plain WES one, each with the
+#: module in ``examples/demo/`` and its function that rewrites the request.
+WES_PROFILES = {"conquest": ("conquest", "from_descriptor_url")}
+
+#: Rewrites a run request for a server, by the ``url`` of the primary
+#: descriptor in TRS; raises ``ValueError`` if it can't.
+Rewrite = Callable[[Any, Any], dict[str, Any]]
+
+
+class Workflow(NamedTuple):
+    """A workflow whose form is shown.
+
+    Attributes:
+        schema: Its IO schema.
+        workflow_url: The ``workflow_url`` of plain run requests, if known.
+        source_url: The ``url`` of the primary descriptor in TRS, as listed
+            there (untrusted, of any type), or ``None``.
+    """
+
+    schema: dict[str, Any]
+    workflow_url: str | None
+    source_url: Any = None
+
 
 #: A subschema with the resolver of its base URI.
 Scope = tuple[Any, Any]
@@ -209,6 +240,30 @@ def redact(text: str, token: str | None) -> str:
     return text.replace(token, REDACTED) if token else text
 
 
+def load_wes_profile(name: str) -> Rewrite:
+    """Load the function that rewrites run requests for a server.
+
+    ``conquest`` is a workaround until Conquest runs workflows from TRS URLs
+    (anuragxxd/conquest#22, anuragxxd/conquest#23), and can be removed then.
+    It shares its logic with ``examples/demo/conquest.py``, which is imported
+    here, so that the host needs the demo scripts only with the profile.
+
+    Args:
+        name: One of :data:`WES_PROFILES`.
+
+    Returns:
+        The function.
+
+    Raises:
+        KeyError: If there is no such profile.
+    """
+    module, function = WES_PROFILES[name]
+    if str(DEMO_DIR) not in sys.path:
+        sys.path.append(str(DEMO_DIR))
+    rewrite: Rewrite = getattr(importlib.import_module(module), function)
+    return rewrite
+
+
 def load_schema(source: str) -> dict[str, Any]:
     """Load an IO schema and validate it against the profile.
 
@@ -284,7 +339,7 @@ def list_workflows(trs_url: str) -> list[dict[str, str]]:
 
 def load_trs_schema(
     trs_url: str, tool_id: str, version_id: str, descriptor_type: str
-) -> tuple[dict[str, Any], str]:
+) -> Workflow:
     """Load the IO schema of a tool version from TRS, as a client does.
 
     The schema is the file of type ``IO_SCHEMA``, or else the file
@@ -304,11 +359,12 @@ def load_trs_schema(
         descriptor_type: TRS descriptor type, e.g., ``WDL``.
 
     Returns:
-        The schema, valid against the profile, and the ``workflow_url`` of
+        The schema, valid against the profile; the ``workflow_url`` of
         run requests: the TRS URL of the plain primary descriptor, by the
         path that TRS lists for it, normalised, so that relative imports of
         multi-file workflows resolve to files of the tool version (see
-        :func:`ga4gh_io_schema.trs.find_primary_descriptor_path`).
+        :func:`ga4gh_io_schema.trs.find_primary_descriptor_path`); and the
+        ``url`` that TRS has for the primary descriptor, if any.
 
     Raises:
         OSError: If the TRS can't be reached or fails (also
@@ -342,12 +398,13 @@ def load_trs_schema(
         descriptor = _fetch_json(urllib.request.Request(f"{version}/descriptor"))
     except (OSError, ValueError):
         descriptor = None
+    descriptor = descriptor if isinstance(descriptor, dict) else None
     result = check_workflow(
         schema,
         trs_tool_id=tool_id,
         trs_version_id=version_id,
         descriptor_type=descriptor_type,
-        descriptor=descriptor if isinstance(descriptor, dict) else None,
+        descriptor=descriptor,
     )
     if result.mismatches:
         raise ValueError(result.mismatch_message)
@@ -355,7 +412,7 @@ def load_trs_schema(
     # has no path
     primary = find_primary_descriptor_path(files)
     url = trs_descriptor_url(trs_url, tool_id, version_id, descriptor_type, primary)
-    return schema, url
+    return Workflow(schema, url, (descriptor or {}).get("url"))
 
 
 def workflow_url(schema: dict[str, Any], trs_url: str | None = None) -> str | None:
@@ -1218,6 +1275,9 @@ class FormHost(ThreadingHTTPServer):
             host passes on to the page.
         mock_outputs_dir: Directory whose subdirectories are workflows with
             mock outputs, if any; read again for each request.
+        wes_profile: The server that run requests are rewritten for, if any
+            (see :func:`load_wes_profile`).
+        rewrite: The function that rewrites them, if any.
     """
 
     def __init__(
@@ -1230,6 +1290,7 @@ class FormHost(ThreadingHTTPServer):
         trs_url: str | None = None,
         wes_token: str | None = None,
         mock_outputs_dir: Path | None = None,
+        wes_profile: str | None = None,
     ) -> None:
         """Bind the server.
 
@@ -1246,7 +1307,11 @@ class FormHost(ThreadingHTTPServer):
             wes_token: Bearer token for the WES (see :func:`read_token`).
             mock_outputs_dir: Directory whose subdirectories are workflows
                 with mock outputs; without it, no workflow has any.
+            wes_profile: The server to rewrite run requests for, one of
+                :data:`WES_PROFILES`; without it, they are plain WES requests.
         """
+        self.wes_profile = wes_profile
+        self.rewrite = load_wes_profile(wes_profile) if wes_profile else None
         super().__init__(address, FormHandler)
         self.schema = schema
         self.allowed_schemes = tuple(allowed_schemes)
@@ -1281,7 +1346,7 @@ class FormHandler(BaseHTTPRequestHandler):
         elif path == "/api/schema":
             selected = self._selected()
             if selected is not None:
-                self._send_json(HTTPStatus.OK, selected[0])
+                self._send_json(HTTPStatus.OK, selected.schema)
         elif path == "/api/config":
             self._send_json(HTTPStatus.OK, self._config())
         elif path == "/api/outputs":
@@ -1303,7 +1368,9 @@ class FormHandler(BaseHTTPRequestHandler):
 
         ``/api/params`` responds with ``{"run_request": …}``, and with
         ``attachments`` (``name``, ``media_type`` and ``content`` of each
-        file) if the values have rows for a sample sheet; ``/api/runs`` also
+        file) if the values have rows for a sample sheet; with a WES profile,
+        the request is that for the server (see :func:`load_wes_profile`), or
+        an error like that of invalid values. ``/api/runs`` also
         submits the request to the WES and responds with
         ``{"run_request": …, "run_id": …, "state": …}``. Invalid values get
         status 400 and ``{"errors": [{"pointer": …, "message": …}]}``;
@@ -1348,11 +1415,20 @@ class FormHandler(BaseHTTPRequestHandler):
             return
         try:
             request, attachments, errors = build_request(
-                selected[0], values, self.server.allowed_schemes, selected[1]
+                selected.schema,
+                values,
+                self.server.allowed_schemes,
+                selected.workflow_url,
             )
         except RecursionError:
             attachments = []
             errors = [{"pointer": "", "message": "The values are nested too deeply."}]
+        if self.server.rewrite is not None and not errors:
+            try:
+                request = self.server.rewrite(request, selected.source_url)
+            except ValueError as exc:
+                # No request that the server could run
+                errors = [{"pointer": "", "message": str(exc)}]
         if errors:
             self._send_json(HTTPStatus.BAD_REQUEST, {"errors": errors})
         elif path == "/api/params":
@@ -1380,14 +1456,14 @@ class FormHandler(BaseHTTPRequestHandler):
                 config["trs_error"] = f"Can't list the workflows of {trs_url}: {exc}"
         return config
 
-    def _selected(self) -> tuple[dict[str, Any], str | None] | None:
+    def _selected(self) -> Workflow | None:
         """Find the schema of a request, or send an error.
 
         Returns:
-            The schema and the ``workflow_url`` of the workflow picked in
-            the TRS (query ``tool``, ``version`` and ``type``), or else of
-            the default schema; ``None`` if there is none, after sending
-            404, or if the workflow can't be loaded, after sending 502.
+            The workflow picked in the TRS (query ``tool``, ``version`` and
+            ``type``), or else that of the default schema; ``None`` if there
+            is none, after sending 404, or if the workflow can't be loaded,
+            after sending 502.
         """
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         keys = ("tool", "version", "type")
@@ -1415,7 +1491,7 @@ class FormHandler(BaseHTTPRequestHandler):
             error = {"pointer": "", "message": PICK_A_WORKFLOW}
             self._send_json(HTTPStatus.NOT_FOUND, {"errors": [error]})
             return None
-        return self.server.schema, self.server.workflow_url
+        return Workflow(self.server.schema, self.server.workflow_url)
 
     def _mock_outputs(self) -> None:
         """Serve the schema of a workflow and its mock outputs.
@@ -1429,7 +1505,7 @@ class FormHandler(BaseHTTPRequestHandler):
         root = self.server.mock_outputs_dir
         file_url = f"http://{self.headers.get('Host')}/api/outputs/file"
         try:
-            body = mock_outputs.describe(root, selected[0], file_url)
+            body = mock_outputs.describe(root, selected.schema, file_url)
         except mock_outputs.FAILURES as exc:
             self._mock_failure(exc)
             return
@@ -1619,6 +1695,17 @@ def _parser() -> argparse.ArgumentParser:
         "requests are shown, not sent)",
     )
     parser.add_argument(
+        "--wes-profile",
+        type=_wes_profile,
+        default=os.environ.get(WES_PROFILE_ENV, ""),
+        metavar="PROFILE",
+        help="build run requests for a server that doesn't fetch workflows from "
+        f"TRS: {', '.join(WES_PROFILES)} (a workaround; needs --trs-url and no "
+        "--schema, and workflows whose descriptor has a GitHub URL at a commit "
+        f"in the TRS; default: the environment variable {WES_PROFILE_ENV}, or, "
+        "if that is empty too, none: plain WES requests)",
+    )
+    parser.add_argument(
         "--mock-outputs-dir",
         type=Path,
         metavar="DIR",
@@ -1682,6 +1769,25 @@ def _optional_http_url(value: str) -> str | None:
     return _http_url(value) if value else None
 
 
+def _wes_profile(value: str) -> str | None:
+    """Check that an argument is empty or a WES profile.
+
+    Args:
+        value: The argument.
+
+    Returns:
+        The profile, or ``None`` if the argument is empty.
+
+    Raises:
+        argparse.ArgumentTypeError: If there is no such profile.
+    """
+    if value and value not in WES_PROFILES:
+        raise argparse.ArgumentTypeError(
+            f"no WES profile {value!r}: use {', '.join(WES_PROFILES)}"
+        )
+    return value or None
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Start the host and serve until interrupted.
 
@@ -1713,6 +1819,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"the token of {TOKEN_ENV} or {TOKEN_FILE_ENV} is sent over https "
             "only (or http to localhost): give an https --wes-url"
         )
+    if args.wes_profile and (args.schema is not None or args.trs_url is None):
+        parser.error(
+            f"--wes-profile (or {WES_PROFILE_ENV}) needs --trs-url and no --schema: "
+            "it takes the source of the workflow from the entry picked in the TRS"
+        )
     schema = url = None
     if args.schema is not None or args.trs_url is None:
         source = args.schema or str(DEMO_SCHEMA)
@@ -1736,6 +1847,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.trs_url,
         token,
         args.mock_outputs_dir,
+        args.wes_profile,
     )
     # The bound address, which `server_address` is set to as well; typeshed
     # types `server_address` with bytes, which f-strings would print as b'...'
@@ -1752,6 +1864,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"  ... with an access token from {TOKEN_ENV} or {TOKEN_FILE_ENV}.")
     else:
         print("  No WES configured: run requests are shown, not sent.")
+    if args.wes_profile:
+        print(f"  Run requests are built for the WES profile {args.wes_profile}.")
     sys.stdout.flush()
     try:
         server.serve_forever()

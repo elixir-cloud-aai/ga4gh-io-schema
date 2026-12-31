@@ -89,6 +89,12 @@ Options:
   TRS tool version; the host refuses to start otherwise. Workflows picked
   in the TRS always have a TRS `workflow_url`. An empty `--wes-url` is the
   same as none.
+- `--wes-profile conquest`: builds run requests for
+  [Conquest](https://github.com/anuragxxd/conquest), which doesn't fetch
+  workflows from TRS URLs; see [Run requests for
+  Conquest](#run-requests-for-conquest). The default is the environment
+  variable `WES_PROFILE`; if both are empty, run requests are plain WES
+  requests with the TRS URL.
 - `--mock-outputs-dir DIR`: a directory whose subdirectories are workflows
   (for example, `examples/workflows`); the host serves the [mock
   outputs](#mock-outputs) that they have. Without it, no workflow has any.
@@ -121,6 +127,71 @@ an error), the host replaces it with `[redacted]`.
 A token in the environment is a demo convenience: it expires, and has to be
 renewed by hand, with a restart of the host. A portal sends the token of
 the logged-in user instead.
+
+### Run requests for Conquest
+
+Conquest runs a workflow from a GitHub repository at a commit. With
+`--wes-profile conquest`, the host rewrites the run request as
+`conquest.py` of the [end-to-end demo](demo.md) does, with the same code:
+
+- `workflow_url` is the GitHub repository;
+- `workflow_engine_parameters` has the commit (`revision`) and the path of
+  the primary descriptor in the repository, by the name that Conquest has for
+  the workflow type: `main_workflow_path` for `WDL`, `main_script` for `NFL`
+  and `snakefile` for `SMK`.
+
+The page shows this request, and "Send to WES" sends the same one. For
+example, for the demo workflow:
+
+```json
+{
+  "workflow_params": {"...": "..."},
+  "workflow_type": "WDL",
+  "workflow_type_version": "1.1",
+  "workflow_url": "https://github.com/elixir-cloud-aai/ga4gh-io-schema",
+  "workflow_engine_parameters": {
+    "revision": "<SHA>",
+    "main_workflow_path": "examples/demo/demo.wdl"
+  }
+}
+```
+
+The host takes the three values from the `url` that the TRS has for the
+primary descriptor, which must have one of these forms, with a full commit
+SHA (40 lowercase hex digits):
+
+```text
+https://raw.githubusercontent.com/<owner>/<repo>/<sha>/<path>
+https://github.com/<owner>/<repo>/blob/<sha>/<path>
+```
+
+`register.py` of the demo registers such a URL. With any other URL, or none,
+valid values get an error instead of a run request, and nothing is sent. The
+host refuses, among others, branches and tags, short SHAs, other hosts,
+queries, and paths with `..` or with characters other than letters, digits,
+`.`, `_`, `-` and `/`. The same goes for workflows of other types, such as
+`CWL`.
+
+- **Not for the TRS stub:** the stub gives its own address as the `url` of
+  its descriptors, so all its workflows, those of `make demo`, are refused.
+  Use a TRS where the workflows are registered with GitHub URLs. The profile
+  needs `--trs-url` and no `--schema`, as the source comes from the entry
+  picked in the TRS; the host refuses to start otherwise.
+- **The TRS is trusted for the source:** the host doesn't fetch the file from
+  GitHub, so it doesn't notice if the file there differs from the descriptor
+  in the TRS, for which it checks the checksum of the schema.
+- **File references:** `conquest.py` allows `https` and `s3` inputs for
+  Conquest; the host allows `drs` and `https` by default. Set
+  `--allow-scheme https --allow-scheme s3` for the same.
+- **Sample sheets** that you fill in are attached to the request, which
+  Conquest ignores (see [Known limits](#known-limits)).
+- **A workaround:** the profile can be removed once Conquest runs workflows
+  from TRS URLs
+  ([anuragxxd/conquest#22](https://github.com/anuragxxd/conquest/issues/22),
+  [anuragxxd/conquest#23](https://github.com/anuragxxd/conquest/issues/23)).
+  It has been tested with a mock server only, not with a Conquest instance.
+
+### WES and TRS URLs
 
 `--trs-url` and `--wes-url` must be `http(s)` URLs without credentials:
 the host's error messages, which name these URLs, reach the browser. It
@@ -363,13 +434,15 @@ What the proof of concept leaves out, on purpose:
   no import, export or paste of several cells.
 - **Minimal submission:** it sends the four fields of the run request
   and sample sheets that the user filled in, and nothing else: no `tags`, no
-  `workflow_engine_parameters` and no other attachments, so it works only
-  with a WES that can fetch the `workflow_url`. Its only credential is one bearer token from the
+  `workflow_engine_parameters` (except with `--wes-profile`) and no other
+  attachments, so it works only
+  with a WES that can fetch the `workflow_url`, or with
+  [Conquest](#run-requests-for-conquest). Its only credential is one bearer token from the
   environment (see [Run it](#run-it)), the same for every user of the
   page; without one, the WES must accept anonymous runs. It reads the
-  state once and doesn't follow the run. The [end-to-end demo](demo.md)
-  submits runs to Conquest from the command line (`conquest.py`), with the
-  engine parameters that Conquest needs.
+  state once and doesn't follow the run. `conquest.py` of the [end-to-end
+  demo](demo.md) submits runs to Conquest from the command line, and waits
+  for their outputs.
 - **Outputs are mock data only:** the Outputs tab never shows the outputs of
   a run, also not of one sent from the page. For those, a client would get
   the normalised outputs object from an [output

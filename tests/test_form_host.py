@@ -18,6 +18,8 @@ import io
 import json
 import re
 import socketserver
+import subprocess
+import sys
 import threading
 import urllib.error
 import urllib.parse
@@ -29,6 +31,7 @@ from typing import Any
 
 import form_host
 import pytest
+import register
 import trs_stub
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -213,13 +216,14 @@ class FakeWesHandler(BaseHTTPRequestHandler):
 
 @pytest.fixture(autouse=True)
 def no_token(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Clear the token variables of the environment that runs the tests.
+    """Clear the WES variables of the environment that runs the tests.
 
     Args:
         monkeypatch: Pytest's monkeypatch fixture.
     """
     monkeypatch.delenv(form_host.TOKEN_ENV, raising=False)
     monkeypatch.delenv(form_host.TOKEN_FILE_ENV, raising=False)
+    monkeypatch.delenv(form_host.WES_PROFILE_ENV, raising=False)
 
 
 @pytest.fixture
@@ -1242,11 +1246,15 @@ def test_list_workflows_needs_tools(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_load_trs_schema(trs: str) -> None:
     """Test that the schema is found next to the primary descriptor in TRS."""
-    schema, url = form_host.load_trs_schema(trs, "ga4gh-io-schema-demo", "1.1.0", "WDL")
+    schema, url, source = form_host.load_trs_schema(
+        trs, "ga4gh-io-schema-demo", "1.1.0", "WDL"
+    )
     assert schema == DEMO_SCHEMA
     assert url == (
         f"{trs}/tools/ga4gh-io-schema-demo/versions/1.1.0/PLAIN_WDL/descriptor/demo.wdl"
     )
+    # The stub has no other URL of the descriptor than its own
+    assert source == url
 
 
 def test_load_trs_schema_checks_the_workflow_block() -> None:
@@ -1292,12 +1300,13 @@ def test_load_trs_schema_without_descriptor(
 
     monkeypatch.setattr(form_host, "_fetch_json", fail_on_descriptor)
     with run_stub([demo]) as base:
-        schema, _ = form_host.load_trs_schema(
+        schema, _, source = form_host.load_trs_schema(
             base, demo.tool_id, demo.version_id, "WDL"
         )
 
     assert failed
     assert schema["x-ga4gh-workflow"]["trs_version_id"] == demo.version_id
+    assert source is None
 
 
 def test_load_trs_schema_checks_the_checksum() -> None:
@@ -1328,7 +1337,7 @@ def test_load_trs_schema_takes_entries_with_more_fields(
         return {}
 
     monkeypatch.setattr(form_host, "load_schema", load_schema)
-    _, url = form_host.load_trs_schema("http://trs", "t", "v", "WDL")
+    _, url, _ = form_host.load_trs_schema("http://trs", "t", "v", "WDL")
     assert sources == [
         "http://trs/tools/t/versions/v/WDL/descriptor/ga4gh-io.schema.json"
     ]
@@ -1364,7 +1373,7 @@ def test_load_trs_schema_normalises_the_primary_descriptor_path(
     ]
     monkeypatch.setattr(form_host, "_fetch_json", lambda *args: files)
     monkeypatch.setattr(form_host, "load_schema", lambda source: {})
-    _, url = form_host.load_trs_schema("http://trs", "t", "v", "WDL")
+    _, url, _ = form_host.load_trs_schema("http://trs", "t", "v", "WDL")
     assert url == f"http://trs/tools/t/versions/v/PLAIN_WDL/descriptor{suffix}"
 
 
@@ -1383,7 +1392,7 @@ def test_load_trs_schema_names_a_nested_primary_descriptor(
     ]
     monkeypatch.setattr(form_host, "_fetch_json", lambda *args: files)
     monkeypatch.setattr(form_host, "load_schema", lambda source: {})
-    _, url = form_host.load_trs_schema("http://trs", "t", "v", "WDL")
+    _, url, _ = form_host.load_trs_schema("http://trs", "t", "v", "WDL")
     assert url == (
         "http://trs/tools/t/versions/v/PLAIN_WDL/descriptor/workflows/main.wdl"
     )
@@ -1409,7 +1418,7 @@ def test_load_trs_schema_prefers_the_io_schema_file_type(
         return {}
 
     monkeypatch.setattr(form_host, "load_schema", load_schema)
-    _, url = form_host.load_trs_schema("http://trs", "t", "v", "WDL")
+    _, url, _ = form_host.load_trs_schema("http://trs", "t", "v", "WDL")
     assert sources == [
         "http://trs/tools/t/versions/v/WDL/descriptor/.%2Fio%2Finputs.json"
     ]
@@ -1423,7 +1432,7 @@ def test_load_trs_schema_without_primary_descriptor(
     files = [{"path": "ga4gh-io.schema.json", "file_type": "IO_SCHEMA"}]
     monkeypatch.setattr(form_host, "_fetch_json", lambda *args: files)
     monkeypatch.setattr(form_host, "load_schema", lambda source: {})
-    _, url = form_host.load_trs_schema("http://trs", "t", "v", "WDL")
+    _, url, _ = form_host.load_trs_schema("http://trs", "t", "v", "WDL")
     assert url == "http://trs/tools/t/versions/v/PLAIN_WDL/descriptor"
 
 
@@ -1975,3 +1984,252 @@ def test_failed_state_reads_are_reported_without_the_token(
     assert "Can't read the state of the run: HTTP Error 401" in err
     assert "[redacted]" in err
     assert TOKEN not in err
+
+
+# The server profile for Conquest (--wes-profile)
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+#: The request of the demo as Conquest takes it.
+CONQUEST_REQUEST = {
+    **DEMO_REQUEST,
+    "workflow_url": "https://github.com/elixir-cloud-aai/ga4gh-io-schema",
+    "workflow_engine_parameters": {
+        "revision": SHA,
+        "main_workflow_path": "examples/demo/demo.wdl",
+    },
+}
+
+
+class RecordedTrsHandler(BaseHTTPRequestHandler):
+    """Answers of a TRS for the demo, as ``register.py`` registers it."""
+
+    server: "RecordedTrs"
+
+    def do_GET(self) -> None:  # noqa: N802 - name defined by http.server
+        """Answer with the files, the descriptor or the schema."""
+        files = self.server.version["files"]
+        descriptor, schema = (file["file_wrapper"] for file in files)
+        version = "/tools/ga4gh-io-schema-demo/versions/1.1.0/WDL"
+        answer = {
+            f"{version}/files": [file["tool_file"] for file in files],
+            f"{version}/descriptor": descriptor,
+            f"{version}/descriptor/ga4gh-io.schema.json": schema,
+        }[self.path]
+        data = json.dumps(answer).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+class RecordedTrs(ThreadingHTTPServer):
+    """A TRS with the demo's tool version.
+
+    Attributes:
+        url: Base URL of its TRS API.
+        version: The registration of the version, by ``register.py``.
+        descriptor: The ``FileWrapper`` of the primary descriptor.
+    """
+
+    def __init__(self) -> None:
+        """Bind to a free port."""
+        super().__init__(("127.0.0.1", 0), RecordedTrsHandler)
+        self.url = f"http://127.0.0.1:{self.server_address[1]}"
+        self.version = register.build_version_payload(SHA)
+        self.descriptor: dict[str, Any] = self.version["files"][0]["file_wrapper"]
+
+
+@pytest.fixture
+def recorded_trs() -> Iterator[RecordedTrs]:
+    """Run a TRS that serves the demo as ``register.py`` registers it.
+
+    Yields:
+        The TRS.
+    """
+    server = RecordedTrs()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def _post(url: str, values: Any = DEMO_VALUES) -> tuple[int, Any]:
+    """Post values to the host, for the demo's tool version.
+
+    Args:
+        url: URL of the host's API, without the query.
+        values: The input values.
+
+    Returns:
+        The status and the parsed body of the answer.
+    """
+    body = json.dumps(values).encode()
+    status, _, response = _request(f"{url}?{DEMO_PICK}", body, "POST")
+    return status, json.loads(response)
+
+
+@pytest.mark.parametrize("form", ["raw", "blob"])
+def test_conquest_profile_rewrites_the_request(
+    wes: FakeWes, recorded_trs: RecordedTrs, form: str
+) -> None:
+    """Test that the request is shown and sent as Conquest takes it.
+
+    Args:
+        wes: The fake WES.
+        recorded_trs: The TRS.
+        form: The form of the descriptor's URL in TRS.
+    """
+    if form == "blob":
+        recorded_trs.descriptor["url"] = (
+            "https://github.com/elixir-cloud-aai/ga4gh-io-schema"
+            f"/blob/{SHA}/examples/demo/demo.wdl"
+        )
+    with serve(
+        None, trs_url=recorded_trs.url, wes_url=wes.url, wes_profile="conquest"
+    ) as host:
+        assert _post(f"{host}/api/params") == (200, {"run_request": CONQUEST_REQUEST})
+        assert wes.paths == []
+        status, answer = _post(f"{host}/api/runs")
+    assert status == 200
+    assert answer["run_request"] == CONQUEST_REQUEST
+    assert wes.fields == {
+        name: value if isinstance(value, str) else json.dumps(value)
+        for name, value in CONQUEST_REQUEST.items()
+    }
+
+
+def test_without_profile_the_request_keeps_the_trs_url(
+    wes: FakeWes, recorded_trs: RecordedTrs
+) -> None:
+    """Test that a GitHub URL in TRS doesn't change the generic request."""
+    with serve(None, trs_url=recorded_trs.url, wes_url=wes.url) as host:
+        status, answer = _post(f"{host}/api/runs")
+    assert status == 200
+    assert answer["run_request"] == {
+        **DEMO_REQUEST,
+        "workflow_url": f"{recorded_trs.url}/tools/ga4gh-io-schema-demo"
+        "/versions/1.1.0/PLAIN_WDL/descriptor/demo.wdl",
+    }
+    assert set(wes.fields) == set(DEMO_REQUEST)
+
+
+@pytest.mark.parametrize(
+    "url", [None, 5, "https://github.com/owner/repo/blob/main/demo.wdl"]
+)
+def test_conquest_profile_refuses_other_urls(
+    wes: FakeWes, recorded_trs: RecordedTrs, url: Any
+) -> None:
+    """Test that nothing is sent without a GitHub URL at a commit in TRS.
+
+    Args:
+        wes: The fake WES.
+        recorded_trs: The TRS.
+        url: The descriptor's URL in TRS; ``None``: none.
+    """
+    if url is None:
+        del recorded_trs.descriptor["url"]
+    else:
+        recorded_trs.descriptor["url"] = url
+    with serve(
+        None, trs_url=recorded_trs.url, wes_url=wes.url, wes_profile="conquest"
+    ) as host:
+        for path in ("params", "runs"):
+            status, answer = _post(f"{host}/api/{path}")
+            assert status == 400
+            (error,) = answer["errors"]
+            assert error["pointer"] == ""
+            assert "at a full commit SHA" in error["message"]
+        # The errors of the values come first
+        _, answer = _post(f"{host}/api/runs", {**DEMO_VALUES, "min_mapq": 61})
+        assert answer["errors"] == [{"pointer": "/min_mapq", "message": MAPQ_MESSAGE}]
+    assert wes.paths == []
+
+
+def test_conquest_profile_refuses_the_stub(wes: FakeWes, trs: str) -> None:
+    """Test that the workflows of the TRS stub, which aren't on GitHub, are refused."""
+    with serve(None, trs_url=trs, wes_url=wes.url, wes_profile="conquest") as host:
+        status, answer = _post(f"{host}/api/runs")
+    assert status == 400
+    assert "Conquest runs workflows from GitHub only" in answer["errors"][0]["message"]
+    assert wes.paths == []
+
+
+def test_main_takes_the_wes_profile(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Test the option, the environment variable and the default."""
+    profiles: list[str | None] = []
+
+    def interrupt(self: form_host.FormHost) -> None:
+        profiles.append(self.wes_profile)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(form_host.FormHost, "serve_forever", interrupt)
+    argv = ["--port", "0", "--trs-url", "http://trs/ga4gh/trs/v2"]
+    assert form_host.main([*argv, "--wes-profile", "conquest"]) == 0
+    assert "built for the WES profile conquest" in capsys.readouterr().out
+    assert form_host.main(argv) == 0
+    assert "WES profile" not in capsys.readouterr().out
+    monkeypatch.setenv("WES_PROFILE", "conquest")
+    assert form_host.main(argv) == 0
+    assert form_host.main([*argv, "--wes-profile", ""]) == 0
+    monkeypatch.setenv("WES_PROFILE", "")
+    assert form_host.main(argv) == 0
+    assert profiles == ["conquest", None, "conquest", None, None]
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["--trs-url", "http://trs", "--wes-profile", "other"], "no WES profile"),
+        (["--wes-profile", "conquest"], "needs --trs-url and no --schema"),
+        (
+            ["--trs-url", "http://trs", "--schema", "x", "--wes-profile", "conquest"],
+            "needs --trs-url and no --schema",
+        ),
+    ],
+)
+def test_main_rejects_unusable_wes_profiles(
+    capsys: pytest.CaptureFixture[str], argv: list[str], message: str
+) -> None:
+    """Test that an unknown profile, or one without a TRS to pick from, is refused."""
+    with pytest.raises(SystemExit) as exc:
+        form_host.main(argv)
+    assert exc.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+def test_load_wes_profile_adds_the_demo_scripts_to_the_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that the directory of the demo scripts is added once, at the end."""
+    demo = str(form_host.DEMO_DIR)
+    monkeypatch.setattr(sys, "path", [p for p in sys.path if p != demo])
+    form_host.load_wes_profile("conquest")
+    form_host.load_wes_profile("conquest")
+    assert sys.path[-1] == demo
+    assert sys.path.count(demo) == 1
+
+
+def test_host_script_finds_the_demo_scripts() -> None:
+    """Test that the host, run as a script, can import the shared derivation.
+
+    Pytest has ``examples/demo`` on its path (``pythonpath``); the script
+    has only its own directory.
+    """
+    code = (
+        "import sys; sys.path.insert(0, sys.argv[1]); import form_host; "
+        "assert 'conquest' not in sys.modules; "
+        "print(form_host.load_wes_profile('conquest').__module__)"
+    )
+    answer = subprocess.run(
+        [sys.executable, "-c", code, str(ROOT / "prototype" / "host")],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert answer.stdout.strip() == "conquest"
