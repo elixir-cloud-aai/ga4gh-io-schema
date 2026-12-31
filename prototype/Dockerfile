@@ -5,14 +5,14 @@
 # One image for the parts of the prototype (a proof of concept, not a
 # product): the host of the form and the TRS stub. Build it from the root of
 # the repository (see compose.yaml); .dockerignore keeps the context to the
-# files below. Both images are pinned to digests, which Dependabot updates
-# (`.github/dependabot.yml`).
+# files below. Both images are pinned to digests; Dependabot updates that of
+# Python, uv is updated by hand (`.github/dependabot.yml`).
 
 # uv, which installs the versions of `uv.lock`, as CI does; only mounted
 # while installing, so that it doesn't end up in the image
 FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
 
-FROM python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+FROM python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

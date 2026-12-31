@@ -16,6 +16,18 @@ updates:
     schedule:
       interval: monthly
     versioning-strategy: increase-if-necessary
+    # uv has one version in `uv.lock`, `prototype/Dockerfile` and
+    # `.readthedocs.yaml` (a test checks it), so Dependabot can't update it
+    # in one place alone. Move it by hand, in all three, when a release of
+    # `astral-sh/setup-uv` (updated below) ships the checksums of a newer
+    # version. Security updates are still proposed (`update-types` limits
+    # version updates only)
+    ignore:
+      - dependency-name: uv
+        update-types: [
+          "version-update:semver-major", "version-update:semver-minor",
+          "version-update:semver-patch",
+        ]
     groups:
       # Dependencies of the documentation (the `docs` extra), in pull
       # requests of their own
@@ -56,8 +68,7 @@ updates:
       npm:
         patterns: ["*"]
   # The images of the prototype (`prototype/Dockerfile`: the Python base
-  # image and uv), pinned to digests; uv must have the version of
-  # `uv.lock`, as in `.readthedocs.yaml` (a test checks it)
+  # image and uv), pinned to digests
   - package-ecosystem: docker
     directory: /prototype
     labels: ["type: dependencies"]
@@ -72,6 +83,8 @@ updates:
         update-types: [
           "version-update:semver-major", "version-update:semver-minor",
         ]
+      # `ghcr.io/astral-sh/uv`: moved by hand, with `uv.lock` (see there)
+      - dependency-name: astral-sh/uv
     groups:
       docker:
         patterns: ["*"]

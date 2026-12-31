@@ -175,7 +175,10 @@ A `WorkflowParamsError` names the location of the offending value in
 `workflow_params` as `pointer`. A
 schema that doesn't comply with the profile raises
 `jsonschema.exceptions.ValidationError`: it is an error of the deployment,
-not of the request. The [test
+not of the request. So is a fault of the schema that shows only when values
+are checked (see [Targets of references](validator.md#targets-of-references)),
+but it raises a `WorkflowParamsError`, whose message blames the schema and
+whose `__cause__` leads to the original exception. The [test
 vectors](../specification/engine-bindings.md#test-vectors) in
 `tests/vectors/wes-requests/` give the expected values or error pointer for
 each descriptor type.

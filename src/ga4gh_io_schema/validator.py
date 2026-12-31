@@ -404,13 +404,21 @@ def _format_checker(validator_cls: type[Validator]) -> jsonschema.FormatChecker:
 
     Returns:
         A format checker for every format of the class, with ``regex``
-        checked as ECMA-262 in Unicode mode.
+        checked as ECMA-262 in Unicode mode. A string on which a check raises
+        any exception doesn't have the format: some raise others than they
+        declare (e.g., ``relative-json-pointer`` for ``"\u00b21"``).
     """
     # Copy the draft's own checker: FormatChecker(formats=...) would take the
     # functions from the global registry, which holds other drafts' variants.
     checker = copy.copy(validator_cls.FORMAT_CHECKER)
     checker.checkers = {
-        **validator_cls.FORMAT_CHECKER.checkers,
-        "regex": (is_pattern, ()),
+        name: (check, Exception)
+        for name, (check, _) in validator_cls.FORMAT_CHECKER.checkers.items()
     }
+    checker.checkers["regex"] = (is_pattern, ())
     return checker
+
+
+#: Checks of ``format`` in values: those of draft 2020-12, with ``regex`` as
+#: ECMA-262.
+VALUES_FORMAT_CHECKER = _format_checker(jsonschema.Draft202012Validator)

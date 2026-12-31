@@ -70,8 +70,10 @@ The exit status is 0 whenever the outputs could be normalised, also for
 non-conformant and partial runs: check `conformance`. It is 1 if the schema
 doesn't conform to the profile, the run hasn't ended, `RunLog.outputs` has
 no supported shape, the options are inconsistent, or the schema has a
-reference that can't be resolved; 3 if a file can't be read or isn't
-valid JSON, if the schema or the run log is too deeply nested (e.g., a
+reference that can't be resolved or another fault that shows only when
+values are checked (see [Targets of
+references](validator.md#targets-of-references)); 3 if a file can't be read
+or isn't valid JSON, if the schema or the run log is too deeply nested (e.g., a
 cycle of references), or if both `--schema` and `--run-log` are `-` (see
 [Exit status](cli.md#exit-status)).
 

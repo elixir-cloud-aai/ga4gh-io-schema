@@ -32,10 +32,19 @@ from referencing import Registry
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 
-from ga4gh_io_schema.patterns import ValuesValidator, search
+from ga4gh_io_schema.patterns import (
+    NOT_UNICODE,
+    Link,
+    ValuesValidator,
+    has_lone_surrogate,
+    members,
+    path_of,
+    schema_faults,
+    search,
+)
 from ga4gh_io_schema.references import DOCUMENT_URI
 from ga4gh_io_schema.validator import (
-    _format_checker,
+    VALUES_FORMAT_CHECKER,
     build_registry,
     get_schemas_dir,
     validate_schema,
@@ -289,12 +298,14 @@ class TranslationError(ValueError):
     """Input values can't be translated into ``workflow_params``.
 
     Raised if the values aren't valid against the schema, if a file
-    reference breaks the rules for its values, or if the schema has no
-    engine binding that can be used.
+    reference breaks the rules for its values, if the schema has no engine
+    binding that can be used, or if the schema has a reference that can't be
+    resolved locally or another fault that prevents the check of the values.
 
     Attributes:
         message: Description of the error, without the offending value.
-        path: Location of the offending value in the input values, if any.
+        path: Location of the offending value in the input values, if any;
+            empty for a fault of the schema.
     """
 
     def __init__(self, message: str, path: Sequence[str | int] = ()) -> None:
@@ -341,7 +352,9 @@ class WorkflowParamsError(TranslationError):
     (e.g., ``/variant_calling.input_bam``), and the location of a CWL file
     value ends with ``location`` (or ``path``). The message is the schema's
     ``x-ga4gh-error-message`` where it covers the failure, or else one built
-    from the keyword that failed; it doesn't repeat the value.
+    from the keyword that failed. If a fault of the schema prevents the check,
+    the message blames the schema, and there is no location. It never repeats
+    the value.
     """
 
 
@@ -872,7 +885,7 @@ class _Translator:
         self.validator = _MemoisingValidator(
             schema,
             registry=registry,
-            format_checker=_format_checker(Draft202012Validator),
+            format_checker=VALUES_FORMAT_CHECKER,
         )
 
     def translate(self, values: Any) -> dict[str, Any]:
@@ -984,6 +997,9 @@ class _Translator:
         for key, value in values.items():
             scopes = self._expand(self._children(inputs, key, value, values), value)
             name = self._qualify(self._name(scopes, key))
+            if has_lone_surrogate(name):
+                # A name from the schema; the values were checked in `bind`
+                raise TranslationError(NOT_UNICODE, (key,))
             if name in names:
                 raise TranslationError(
                     f"Two inputs bind to the engine parameter '{name}'.", (key,)
@@ -1011,10 +1027,12 @@ class _Translator:
 
         Raises:
             TranslationError: If the values aren't valid, with the schema's
-                ``x-ga4gh-error-message`` where it has one.
+                ``x-ga4gh-error-message`` where it has one; or if the schema
+                has a fault that prevents the check.
         """
         validator = self._validator(scope)
-        error = jsonschema.exceptions.best_match(validator.iter_errors(values))
+        with schema_faults(TranslationError):
+            error = jsonschema.exceptions.best_match(validator.iter_errors(values))
         if error is None:
             return
         if self.server:
@@ -1111,8 +1129,7 @@ class _Translator:
             if index == last and schema is error.schema:
                 return list(chain)
             if isinstance(schema.get("$ref"), str) and references < _MAX_REFERENCES:
-                resolved = current.resolver.lookup(schema["$ref"])
-                target = _Scope(resolved.contents, resolved.resolver)
+                target = self._target(current)
                 stack.append((target, index, (*chain, target.schema), references + 1))
             if index >= last:
                 continue
@@ -1158,13 +1175,19 @@ class _Translator:
 
         Returns:
             Whether the value is valid against the subschema.
+
+        Raises:
+            TranslationError: If the subschema has a fault that prevents the
+                check. :meth:`_validate` doesn't find all of them: it stops
+                at the first branch of ``anyOf`` that accepts the value.
         """
         known = _VALIDITY.get()
         key = _validity_key(schema, scope.resolver, value)
         if known is not None and key in known:
             return known[key]
-        errors = self._validator(scope).descend(value, schema)
-        return next(errors, None) is None
+        with schema_faults(TranslationError):
+            errors = self._validator(scope).descend(value, schema)
+            return next(errors, None) is None
 
     def _expand(self, scopes: Iterable[_Scope], value: Any) -> list[_Scope]:
         """Collect the subschemas that apply to a value at one location.
@@ -1219,8 +1242,7 @@ class _Translator:
                     if name in value
                 )
             if isinstance(schema.get("$ref"), str):
-                resolved = scope.resolver.lookup(schema["$ref"])
-                queue.append(_Scope(resolved.contents, resolved.resolver))
+                queue.append(self._target(scope))
             queue.extend(
                 self._descend(scope, sub) for sub in _subschemas(schema, "allOf")
             )
@@ -1260,8 +1282,7 @@ class _Translator:
             seen.add(id(schema))
             found.append(scope)
             if isinstance(schema.get("$ref"), str):
-                resolved = scope.resolver.lookup(schema["$ref"])
-                queue.append(_Scope(resolved.contents, resolved.resolver))
+                queue.append(self._target(scope))
             for keyword in ("allOf", "anyOf", "oneOf"):
                 queue.extend(
                     self._descend(scope, sub) for sub in _subschemas(schema, keyword)
@@ -1386,6 +1407,26 @@ class _Translator:
         if not matched and "additionalProperties" in schema:
             children.append(self._descend(scope, schema["additionalProperties"]))
         return children
+
+    @staticmethod
+    def _target(scope: _Scope) -> _Scope:
+        """Follow the ``$ref`` of a schema.
+
+        Args:
+            scope: The schema, with a ``$ref``.
+
+        Returns:
+            The schema that it refers to.
+
+        Raises:
+            TranslationError: If the reference can't be followed, e.g., a
+                pointer through a string.
+            referencing.exceptions.Unresolvable: If the reference can't be
+                resolved locally.
+        """
+        with schema_faults(TranslationError):
+            resolved = scope.resolver.lookup(scope.schema["$ref"])
+        return _Scope(resolved.contents, resolved.resolver)
 
     @staticmethod
     def _descend(scope: _Scope, schema: Any) -> _Scope:
@@ -1757,42 +1798,46 @@ def _non_json(value: Any) -> tuple[str, Path] | None:
 
     Returns:
         The error message and the location of the first such part (depth
-        first): an object with a key that isn't a string, a number that
-        isn't finite, a container that contains itself, or a value of
+        first): an object with a key that isn't a string, a string or a key
+        with a lone surrogate (JSON, but not UTF-8), a number that isn't
+        finite, a container that contains itself, or a value of
         another type than JSON has (e.g., a tuple); or ``None`` if there is
         none.
     """
     # Each item, with whether its children were checked, and the ids of the
     # containers on its path
-    stack: list[tuple[Any, Path, bool]] = [(value, (), False)]
+    stack: list[tuple[Any, Link | None, bool]] = [(value, None, False)]
     ancestors: set[int] = set()
     # Containers checked completely (they may be shared)
     done: set[int] = set()
     while stack:
-        item, path, leaving = stack.pop()
+        item, link, leaving = stack.pop()
         if leaving:
             ancestors.discard(id(item))
             done.add(id(item))
             continue
+        if isinstance(item, str) and has_lone_surrogate(item):
+            return NOT_UNICODE, path_of(link)
         if item is None or isinstance(item, (str, bool, int)):
             continue
         if isinstance(item, float):
             if not math.isfinite(item):
-                return _NON_JSON, path
+                return _NON_JSON, path_of(link)
             continue
         if not isinstance(item, (dict, list)) or id(item) in ancestors:
-            return _NON_JSON, path
+            return _NON_JSON, path_of(link)
         if id(item) in done:
             continue
         if isinstance(item, dict):
             if not all(isinstance(key, str) for key in item):
-                return _NON_STRING_KEYS, path
-            children = [((*path, key), child) for key, child in item.items()]
-        else:
-            children = [((*path, index), child) for index, child in enumerate(item)]
+                return _NON_STRING_KEYS, path_of(link)
+            if any(map(has_lone_surrogate, item)):
+                return NOT_UNICODE, path_of(link)
         ancestors.add(id(item))
-        stack.append((item, path, True))
-        stack.extend((child, location, False) for location, child in reversed(children))
+        stack.append((item, link, True))
+        stack.extend(
+            (child, (link, key), False) for key, child in reversed(members(item))
+        )
     return None
 
 
@@ -1808,14 +1853,14 @@ def _placeholder(value: Any) -> Path | None:
         value, or of the member whose key it is; or ``None`` if there is
         none.
     """
-    stack: list[tuple[Any, Path]] = [(value, ())]
+    stack: list[tuple[Any, Link | None]] = [(value, None)]
     # Containers checked already (they may be shared)
     seen: set[int] = set()
     while stack:
-        item, path = stack.pop()
+        item, link = stack.pop()
         if isinstance(item, str):
             if _NEXTFLOW_PLACEHOLDER in item:
-                return path
+                return path_of(link)
             continue
         if not isinstance(item, (dict, list)) or id(item) in seen:
             continue
@@ -1823,11 +1868,8 @@ def _placeholder(value: Any) -> Path | None:
         if isinstance(item, dict):
             for key in item:
                 if _NEXTFLOW_PLACEHOLDER in key:
-                    return (*path, key)
-            children = [((*path, key), child) for key, child in item.items()]
-        else:
-            children = [((*path, index), child) for index, child in enumerate(item)]
-        stack.extend((child, location) for location, child in reversed(children))
+                    return (*path_of(link), key)
+        stack.extend((child, (link, key)) for key, child in reversed(members(item)))
     return None
 
 

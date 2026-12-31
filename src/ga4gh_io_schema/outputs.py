@@ -14,8 +14,9 @@ that the server lists, and the options that the deployment gives.
 """
 
 import contextlib
+import itertools
 import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, unquote, urlsplit
@@ -26,9 +27,15 @@ from referencing import Registry, Resource
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 
-from ga4gh_io_schema.patterns import ValuesValidator
+from ga4gh_io_schema.patterns import (
+    NOT_UNICODE,
+    ValuesValidator,
+    find_lone_surrogates,
+    has_lone_surrogate,
+    schema_faults,
+)
 from ga4gh_io_schema.references import DOCUMENT_URI
-from ga4gh_io_schema.validator import validate_schema
+from ga4gh_io_schema.validator import VALUES_FORMAT_CHECKER, validate_schema
 
 if TYPE_CHECKING:  # pragma: no cover
     # Private module: referencing exports no public name for the type
@@ -232,8 +239,10 @@ def normalise_outputs(
         jsonschema.exceptions.ValidationError: If the schema doesn't conform
             to the profile.
         NormalisationError: If the run hasn't ended, the run log has no
-            supported shape, the options are inconsistent, or several
-            outputs have the same name in the engine.
+            supported shape, the options are inconsistent, several outputs
+            have the same name in the engine, or the schema has a reference
+            that can't be resolved locally or another fault that prevents
+            the check of the outputs.
     """
     validate_schema(schema)
     state = _final_state(run_log)
@@ -481,10 +490,16 @@ def _registry(schema: dict[str, Any]) -> tuple[str, Registry]:
     Returns:
         The base URI of the schema (its ``$id``, or a URN if it has none),
         and a registry with the schema and its embedded resources.
+
+    Raises:
+        NormalisationError: If a nested schema is malformed.
     """
     base = schema.get("$id", DOCUMENT_URI)
     resource = Resource.from_contents(schema, default_specification=DRAFT202012)
-    return base, Registry().with_resource(base, resource).crawl()
+    registry: Registry = Registry().with_resource(base, resource)
+    # Looks into every nested schema, also into malformed ones
+    with schema_faults(NormalisationError):
+        return base, registry.crawl()
 
 
 def _resolver(schema: dict[str, Any]) -> "Resolver[Any]":
@@ -594,8 +609,8 @@ def _check_segments(segments: tuple[str, ...]) -> None:
 
     Raises:
         _Unconvertible: If a segment is empty, ``.`` or ``..``, or contains a
-            backslash or a control character, or the first segment contains a
-            colon.
+            backslash, a control character or a lone surrogate, or the first
+            segment contains a colon.
     """
     for segment in segments:
         if not segment:
@@ -606,6 +621,8 @@ def _check_segments(segments: tuple[str, ...]) -> None:
             raise _Unconvertible("a backslash")
         if _CONTROL.search(segment):
             raise _Unconvertible("a control character")
+        if has_lone_surrogate(segment):
+            raise _Unconvertible("text that isn't valid Unicode")
     if ":" in segments[0]:
         raise _Unconvertible("a colon in the first segment")
 
@@ -803,6 +820,9 @@ def _find_files(value: Any, schemas: list[_Scope], found: set[str]) -> None:
         schemas: All schemas that apply to it (see :func:`_applied`).
         found: Set that the strings are added to.
     """
+    if not schemas:
+        # Nor to anything in the value, however deep it is
+        return
     if isinstance(value, str):
         if any("x-ga4gh-file" in schema for schema, _ in schemas):
             found.add(value)
@@ -894,6 +914,9 @@ def _convert_file(value: Any, annotation: Any, context: _Context) -> Any:
         if not value.lower().startswith("file:"):
             return value
         value = _file_uri_path(value)
+    if has_lone_surrogate(value):
+        # Before the local directory, which may have one, is cut off
+        raise _Unconvertible("text that isn't valid Unicode")
     if value.startswith("/"):
         if (
             isinstance(annotation, dict)
@@ -923,10 +946,13 @@ def _file_uri_path(uri: str) -> str:
         The percent-decoded path.
 
     Raises:
-        _Unconvertible: If the URI names a host other than ``localhost``, or
-            has a query or fragment.
+        _Unconvertible: If the URI is malformed, names a host other than
+            ``localhost``, or has a query or fragment.
     """
-    parts = urlsplit(uri)
+    try:
+        parts = urlsplit(uri)
+    except ValueError as exc:
+        raise _Unconvertible("a malformed URI") from exc
     if parts.netloc not in ("", "localhost") or parts.query or parts.fragment:
         raise _Unconvertible("a file URI of another host, or with a query")
     if _BAD_ESCAPE.search(parts.path):
@@ -1101,14 +1127,36 @@ _OutputsValidator = jsonschema.validators.extend(
 def _validate(schema: dict[str, Any], state: str, result: NormalisedOutputs) -> None:
     """Validate the normalised outputs object, and set its conformance.
 
+    Outputs with a lone surrogate, in their value or name, are refused and not
+    validated. The others are then validated one by one, not as an object,
+    which would lack the refused ones. Only the first location of such text in
+    an output is reported: with all of them, deep outputs would take memory far
+    beyond their size.
+
     Args:
         schema: The IO schema.
         state: The state of the run.
         result: The result to validate and update.
+
+    Raises:
+        NormalisationError: If the schema has a reference that can't be
+            resolved locally, or another fault that prevents the validation.
     """
     base, registry = _registry(schema)
     pointer = "#/properties/outputs"
-    if state == COMPLETE:
+    refused = {
+        name: jsonschema.exceptions.ValidationError(NOT_UNICODE, path=(name, *paths[0]))
+        for name, value in result.outputs.items()
+        if (
+            paths := [()]
+            if has_lone_surrogate(name)
+            else find_lone_surrogates(value, limit=1)
+        )
+    }
+    outputs = {
+        name: value for name, value in result.outputs.items() if name not in refused
+    }
+    if state == COMPLETE and not refused:
         wrapper: dict[str, Any] = {"$ref": base + pointer}
         if "outputs" not in schema.get("properties", {}):
             wrapper = {"properties": {}}
@@ -1116,25 +1164,28 @@ def _validate(schema: dict[str, Any], state: str, result: NormalisedOutputs) -> 
         wrapper = {
             "properties": {
                 name: {"$ref": f"{base}{pointer}/properties/{_escape(name)}"}
-                for name in result.outputs
+                for name in outputs
             }
         }
     validator = _OutputsValidator(
-        wrapper,
-        registry=registry,
-        format_checker=jsonschema.Draft202012Validator.FORMAT_CHECKER,
+        wrapper, registry=registry, format_checker=VALUES_FORMAT_CHECKER
     )
+    errors = list(refused.values())
     try:
-        errors = sorted(
-            validator.iter_errors(result.outputs), key=lambda e: list(map(str, e.path))
-        )
+        with schema_faults(NormalisationError):
+            errors.extend(validator.iter_errors(outputs))
     except Unresolvable as exc:
         raise NormalisationError(
             f"The IO schema references '{exc.ref}', which can't be resolved locally."
+            f"{_located(refused.values())}"
         ) from exc
-    for error in errors:
-        output = str(error.path[0]) if error.path else None
-        result.errors.append(OutputError(output, error.json_path, error.message))
+    except NormalisationError as exc:
+        raise NormalisationError(
+            f"{exc}{_located(refused.values())}"
+        ) from exc.__cause__
+    for failure in sorted(errors, key=lambda e: list(map(str, e.path))):
+        output = str(failure.path[0]) if failure.path else None
+        result.errors.append(OutputError(output, failure.json_path, failure.message))
     if state != COMPLETE:
         result.conformance = PARTIAL
         for error in result.errors:
@@ -1142,6 +1193,24 @@ def _validate(schema: dict[str, Any], state: str, result: NormalisedOutputs) -> 
                 result.removed[error.output] = result.outputs.pop(error.output)
     elif result.errors:
         result.conformance = NON_CONFORMANT
+
+
+def _located(refused: Collection[jsonschema.exceptions.ValidationError]) -> str:
+    """Name outputs with invalid text in an error that prevents the report.
+
+    Args:
+        refused: The errors of these outputs.
+
+    Returns:
+        A sentence with the first three locations, to append to the message;
+        empty if there are none.
+    """
+    if not refused:
+        return ""
+    locations = [error.json_path for error in itertools.islice(refused, 3)]
+    if len(refused) > len(locations):
+        locations.append("…")
+    return f" Text that isn't valid Unicode: {', '.join(locations)}"
 
 
 def _escape(name: str) -> str:
