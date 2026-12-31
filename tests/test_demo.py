@@ -697,6 +697,35 @@ def test_from_descriptor_url() -> None:
     assert request["workflow_url"] == "https://trs.example.org/x"
 
 
+@pytest.mark.parametrize(
+    ("listed", "matches"),
+    [
+        ("Snakefile", True),
+        ("a/Snakefile", True),
+        ("/a/Snakefile", True),
+        ("file", False),
+        ("b/Snakefile", False),
+        ("x/a/Snakefile", False),
+    ],
+)
+def test_from_descriptor_url_compares_the_path(listed: str, matches: bool) -> None:
+    """The file on GitHub is the one that TRS lists, by whole segments.
+
+    Args:
+        listed: The path that TRS lists.
+        matches: Whether it is that of the file.
+    """
+    request = {"workflow_type": "SMK"}
+    url = f"{BLOB}/a/Snakefile"
+    if matches:
+        assert conquest.from_descriptor_url(
+            request, url, listed
+        ) == conquest.from_descriptor_url(request, url)
+    else:
+        with pytest.raises(ValueError, match="isn't the primary descriptor"):
+            conquest.from_descriptor_url(request, url, listed)
+
+
 def test_registered_url_becomes_the_demo_request() -> None:
     """The URL that ``register.py`` writes gives the parameters of ``run``."""
     descriptor = register.build_payload(SHA)["versions"][0]["files"][0]

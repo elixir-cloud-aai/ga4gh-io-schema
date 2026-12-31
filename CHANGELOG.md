@@ -55,9 +55,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   conquest` (or `WES_PROFILE=conquest`) sets the repository, the commit and
   the main workflow file from the URL of the primary descriptor in TRS, and
   refuses any other URL than one of a file on GitHub at a full commit SHA.
-  Without the profile, run requests don't change. `examples/demo/conquest.py`
-  shares the code, and now names the main workflow file by the workflow type
-  (also `NFL` and `SMK`); it refuses requests of other types. (#152)
+  Without the profile, run requests don't change. (#152)
 - The demo page has two tabs under the header: Inputs, with the form and
   the run request as before, and Outputs, for mock outputs (#162).
   The tabs follow the ARIA tab pattern (arrow keys, Home, End) and the open
@@ -128,6 +126,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `examples/demo/conquest.py` names the main workflow file by the workflow
+  type (`WDL`, `NFL` or `SMK`), and refuses requests of other types. Before,
+  it wrote `main_workflow_path` for every type. (#152)
 - "Writing tabular files" says how clients check an empty cell: as a missing
   member of the row. A clarification, not a requirement. The demo form now
   treats `null` this way, too: as missing in a required column, instead of

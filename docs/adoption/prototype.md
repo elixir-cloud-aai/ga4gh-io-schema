@@ -36,8 +36,9 @@ make demo
 ```
 
 `make demo` runs `docker compose -f prototype/compose.yaml up --detach
---build --wait`, with `TRS_URL` and `WES_URL` set empty (so that the
-stack uses the stub, whatever the shell or a `.env` file says).
+--build --wait`, with `TRS_URL`, `WES_URL`, `WES_PROFILE` and the variables
+of a WES token set empty (so that the stack uses the stub and sends nothing,
+whatever the shell or a `.env` file says).
 Compose builds one small image, starts two services and waits until both
 are healthy:
 

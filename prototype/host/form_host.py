@@ -142,9 +142,20 @@ WES_PROFILE_ENV = "WES_PROFILE"
 #: module in ``examples/demo/`` and its function that rewrites the request.
 WES_PROFILES = {"conquest": ("conquest", "from_descriptor_url")}
 
+#: Errors with a WES profile: the TRS failed, or the user filled in a sheet.
+NO_DESCRIPTOR = (
+    "The primary descriptor couldn't be fetched from the TRS, so its source on "
+    "GitHub isn't known. Try again."
+)
+NO_ATTACHMENTS = (
+    "Conquest ignores attached files: store the sample sheet where Conquest can "
+    "read it, and enter its URL instead of filling in the table."
+)
+
 #: Rewrites a run request for a server, by the ``url`` of the primary
-#: descriptor in TRS; raises ``ValueError`` if it can't.
-Rewrite = Callable[[Any, Any], dict[str, Any]]
+#: descriptor in TRS and the path that TRS lists for it; raises ``ValueError``
+#: if it can't.
+Rewrite = Callable[[Any, Any, str | None], dict[str, Any]]
 
 
 class Workflow(NamedTuple):
@@ -155,11 +166,15 @@ class Workflow(NamedTuple):
         workflow_url: The ``workflow_url`` of plain run requests, if known.
         source_url: The ``url`` of the primary descriptor in TRS, as listed
             there (untrusted, of any type), or ``None``.
+        primary_path: The path of the primary descriptor that TRS lists.
+        descriptor_fetched: Whether TRS answered with the primary descriptor.
     """
 
     schema: dict[str, Any]
     workflow_url: str | None
     source_url: Any = None
+    primary_path: str | None = None
+    descriptor_fetched: bool = True
 
 
 #: A subschema with the resolver of its base URI.
@@ -412,7 +427,8 @@ def load_trs_schema(
     # has no path
     primary = find_primary_descriptor_path(files)
     url = trs_descriptor_url(trs_url, tool_id, version_id, descriptor_type, primary)
-    return Workflow(schema, url, (descriptor or {}).get("url"))
+    source = (descriptor or {}).get("url")
+    return Workflow(schema, url, source, primary, descriptor is not None)
 
 
 def workflow_url(schema: dict[str, Any], trs_url: str | None = None) -> str | None:
@@ -1370,7 +1386,8 @@ class FormHandler(BaseHTTPRequestHandler):
         ``attachments`` (``name``, ``media_type`` and ``content`` of each
         file) if the values have rows for a sample sheet; with a WES profile,
         the request is that for the server (see :func:`load_wes_profile`), or
-        an error like that of invalid values. ``/api/runs`` also
+        an error like that of invalid values (502 if TRS didn't answer with
+        the primary descriptor). ``/api/runs`` also
         submits the request to the WES and responds with
         ``{"run_request": …, "run_id": …, "state": …}``. Invalid values get
         status 400 and ``{"errors": [{"pointer": …, "message": …}]}``;
@@ -1424,8 +1441,16 @@ class FormHandler(BaseHTTPRequestHandler):
             attachments = []
             errors = [{"pointer": "", "message": "The values are nested too deeply."}]
         if self.server.rewrite is not None and not errors:
+            if not selected.descriptor_fetched:
+                error = {"pointer": "", "message": NO_DESCRIPTOR}
+                self._send_json(HTTPStatus.BAD_GATEWAY, {"errors": [error]})
+                return
             try:
-                request = self.server.rewrite(request, selected.source_url)
+                if attachments:
+                    raise ValueError(NO_ATTACHMENTS)
+                request = self.server.rewrite(
+                    request, selected.source_url, selected.primary_path
+                )
             except ValueError as exc:
                 # No request that the server could run
                 errors = [{"pointer": "", "message": str(exc)}]

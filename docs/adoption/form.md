@@ -87,8 +87,8 @@ Options:
   must be able to fetch the `workflow_url` and the input files, so with a
   default schema, `--wes-url` needs `--trs-url` and a schema that names its
   TRS tool version; the host refuses to start otherwise. Workflows picked
-  in the TRS always have a TRS `workflow_url`. An empty `--wes-url` is the
-  same as none.
+  in the TRS always have a TRS `workflow_url`, except with `--wes-profile`
+  (see below). An empty `--wes-url` is the same as none.
 - `--wes-profile conquest`: builds run requests for
   [Conquest](https://github.com/anuragxxd/conquest), which doesn't fetch
   workflows from TRS URLs; see [Run requests for
@@ -168,8 +168,9 @@ https://github.com/<owner>/<repo>/blob/<sha>/<path>
 `register.py` of the demo registers such a URL. With any other URL, or none,
 valid values get an error instead of a run request, and nothing is sent. The
 host refuses, among others, branches and tags, short SHAs, other hosts,
-queries, and paths with `..` or with characters other than letters, digits,
-`.`, `_`, `-` and `/`. The same goes for workflows of other types, such as
+queries, paths with `..` or with characters other than letters, digits,
+`.`, `_`, `-` and `/`, and paths that don't end with the one that the TRS
+lists for the primary descriptor. The same goes for workflows of other types, such as
 `CWL`.
 
 - **Not for the TRS stub:** the stub gives its own address as the `url` of
@@ -180,11 +181,24 @@ queries, and paths with `..` or with characters other than letters, digits,
 - **The TRS is trusted for the source:** the host doesn't fetch the file from
   GitHub, so it doesn't notice if the file there differs from the descriptor
   in the TRS, for which it checks the checksum of the schema.
+- **Nextflow scripts:** Nextflow before 26.04 also needs the repository's
+  default main script (`main.nf`, unless its configuration names another),
+  even when `main_script` names a different file
+  ([nextflow-io/nextflow#4465](https://github.com/nextflow-io/nextflow/issues/4465)).
+  Conquest runs such versions, so a workflow in a repository without that
+  script fails. The [fork of ELIXIR
+  On-Cloud](https://github.com/elixir-cloud-aai/conquest) works around it.
+- **Versions:** the profile sends the `descriptor_type_version` of the schema
+  as `workflow_type_version`, unchanged. Conquest refuses versions that it
+  doesn't support: for Snakemake, it takes exact versions of the engine (for
+  example, `9.17.3`), not `8` as in the seeded "Little report".
 - **File references:** `conquest.py` allows `https` and `s3` inputs for
   Conquest; the host allows `drs` and `https` by default. Set
-  `--allow-scheme https --allow-scheme s3` for the same.
-- **Sample sheets** that you fill in are attached to the request, which
-  Conquest ignores (see [Known limits](#known-limits)).
+  `--allow-scheme https --allow-scheme s3` for the same. The profile doesn't
+  change the allow-list, and the Compose stack has no setting for it.
+- **Sample sheets** that you fill in would be attached to the request, and
+  Conquest ignores attached files (see [Known limits](#known-limits)). The
+  host refuses them; enter the URL of a sheet instead.
 - **A workaround:** the profile can be removed once Conquest runs workflows
   from TRS URLs
   ([anuragxxd/conquest#22](https://github.com/anuragxxd/conquest/issues/22),
@@ -212,7 +226,7 @@ or an unverified checksum for the state and the primary descriptor.
 
 | File | What it is |
 | --- | --- |
-| `form_host.py` | The host: Python standard library and this package. Serves the page and the schema, validates the values, builds the run request and, if configured, submits it. |
+| `form_host.py` | The host: Python standard library and this package (with `--wes-profile`, also the scripts in `examples/demo/`). Serves the page and the schema, validates the values, builds the run request and, if configured, submits it. |
 | `sheets.py` | Writes the rows of a sample sheet to a CSV or TSV file, by the rules of [Writing tabular files](../specification/keywords.md#writing-tabular-files). |
 | `mock_outputs.py` | Finds and reads the [mock outputs](#mock-outputs) of the seeded workflows. |
 | `form.js` | The logic of the form, without the DOM: the control of each input, hidden inputs, and how the text of a control becomes a value. |

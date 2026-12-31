@@ -1246,7 +1246,7 @@ def test_list_workflows_needs_tools(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_load_trs_schema(trs: str) -> None:
     """Test that the schema is found next to the primary descriptor in TRS."""
-    schema, url, source = form_host.load_trs_schema(
+    schema, url, source, *_ = form_host.load_trs_schema(
         trs, "ga4gh-io-schema-demo", "1.1.0", "WDL"
     )
     assert schema == DEMO_SCHEMA
@@ -1300,7 +1300,7 @@ def test_load_trs_schema_without_descriptor(
 
     monkeypatch.setattr(form_host, "_fetch_json", fail_on_descriptor)
     with run_stub([demo]) as base:
-        schema, _, source = form_host.load_trs_schema(
+        schema, _, source, *_ = form_host.load_trs_schema(
             base, demo.tool_id, demo.version_id, "WDL"
         )
 
@@ -1337,7 +1337,7 @@ def test_load_trs_schema_takes_entries_with_more_fields(
         return {}
 
     monkeypatch.setattr(form_host, "load_schema", load_schema)
-    _, url, _ = form_host.load_trs_schema("http://trs", "t", "v", "WDL")
+    _, url, *_ = form_host.load_trs_schema("http://trs", "t", "v", "WDL")
     assert sources == [
         "http://trs/tools/t/versions/v/WDL/descriptor/ga4gh-io.schema.json"
     ]
@@ -1373,7 +1373,7 @@ def test_load_trs_schema_normalises_the_primary_descriptor_path(
     ]
     monkeypatch.setattr(form_host, "_fetch_json", lambda *args: files)
     monkeypatch.setattr(form_host, "load_schema", lambda source: {})
-    _, url, _ = form_host.load_trs_schema("http://trs", "t", "v", "WDL")
+    _, url, *_ = form_host.load_trs_schema("http://trs", "t", "v", "WDL")
     assert url == f"http://trs/tools/t/versions/v/PLAIN_WDL/descriptor{suffix}"
 
 
@@ -1392,7 +1392,7 @@ def test_load_trs_schema_names_a_nested_primary_descriptor(
     ]
     monkeypatch.setattr(form_host, "_fetch_json", lambda *args: files)
     monkeypatch.setattr(form_host, "load_schema", lambda source: {})
-    _, url, _ = form_host.load_trs_schema("http://trs", "t", "v", "WDL")
+    _, url, *_ = form_host.load_trs_schema("http://trs", "t", "v", "WDL")
     assert url == (
         "http://trs/tools/t/versions/v/PLAIN_WDL/descriptor/workflows/main.wdl"
     )
@@ -1418,7 +1418,7 @@ def test_load_trs_schema_prefers_the_io_schema_file_type(
         return {}
 
     monkeypatch.setattr(form_host, "load_schema", load_schema)
-    _, url, _ = form_host.load_trs_schema("http://trs", "t", "v", "WDL")
+    _, url, *_ = form_host.load_trs_schema("http://trs", "t", "v", "WDL")
     assert sources == [
         "http://trs/tools/t/versions/v/WDL/descriptor/.%2Fio%2Finputs.json"
     ]
@@ -1432,7 +1432,7 @@ def test_load_trs_schema_without_primary_descriptor(
     files = [{"path": "ga4gh-io.schema.json", "file_type": "IO_SCHEMA"}]
     monkeypatch.setattr(form_host, "_fetch_json", lambda *args: files)
     monkeypatch.setattr(form_host, "load_schema", lambda source: {})
-    _, url, _ = form_host.load_trs_schema("http://trs", "t", "v", "WDL")
+    _, url, *_ = form_host.load_trs_schema("http://trs", "t", "v", "WDL")
     assert url == "http://trs/tools/t/versions/v/PLAIN_WDL/descriptor"
 
 
@@ -2016,7 +2016,8 @@ class RecordedTrsHandler(BaseHTTPRequestHandler):
             f"{version}/descriptor/ga4gh-io.schema.json": schema,
         }[self.path]
         data = json.dumps(answer).encode()
-        self.send_response(200)
+        primary = self.path == f"{version}/descriptor"
+        self.send_response(self.server.descriptor_status if primary else 200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -2030,6 +2031,7 @@ class RecordedTrs(ThreadingHTTPServer):
         url: Base URL of its TRS API.
         version: The registration of the version, by ``register.py``.
         descriptor: The ``FileWrapper`` of the primary descriptor.
+        descriptor_status: The status of the answer with it.
     """
 
     def __init__(self) -> None:
@@ -2038,6 +2040,7 @@ class RecordedTrs(ThreadingHTTPServer):
         self.url = f"http://127.0.0.1:{self.server_address[1]}"
         self.version = register.build_version_payload(SHA)
         self.descriptor: dict[str, Any] = self.version["files"][0]["file_wrapper"]
+        self.descriptor_status = 200
 
 
 @pytest.fixture
@@ -2146,6 +2149,54 @@ def test_conquest_profile_refuses_other_urls(
         # The errors of the values come first
         _, answer = _post(f"{host}/api/runs", {**DEMO_VALUES, "min_mapq": 61})
         assert answer["errors"] == [{"pointer": "/min_mapq", "message": MAPQ_MESSAGE}]
+    assert wes.paths == []
+
+
+def test_conquest_profile_refuses_another_file(
+    wes: FakeWes, recorded_trs: RecordedTrs
+) -> None:
+    """Test that the file on GitHub is the primary descriptor that TRS lists."""
+    recorded_trs.descriptor["url"] = (
+        f"https://github.com/other/repo/blob/{SHA}/x/not-demo.wdl"
+    )
+    with serve(
+        None, trs_url=recorded_trs.url, wes_url=wes.url, wes_profile="conquest"
+    ) as host:
+        status, answer = _post(f"{host}/api/runs")
+    assert status == 400
+    assert "isn't the primary descriptor" in answer["errors"][0]["message"]
+    assert wes.paths == []
+
+
+def test_conquest_profile_says_that_the_descriptor_is_missing(
+    wes: FakeWes, recorded_trs: RecordedTrs
+) -> None:
+    """Test that a failure of the TRS isn't reported as a wrong registration."""
+    recorded_trs.descriptor_status = 503
+    with serve(
+        None, trs_url=recorded_trs.url, wes_url=wes.url, wes_profile="conquest"
+    ) as host:
+        status, answer = _post(f"{host}/api/runs")
+    assert status == 502
+    assert "couldn't be fetched from the TRS" in answer["errors"][0]["message"]
+    assert wes.paths == []
+
+
+def test_conquest_profile_refuses_attached_files(
+    wes: FakeWes, recorded_trs: RecordedTrs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test that a filled-in sample sheet, which Conquest ignores, isn't sent."""
+    sheet = [{"name": "s.csv", "media_type": "text/csv", "content": "a\n"}]
+    monkeypatch.setattr(
+        form_host, "build_request", lambda *args: (dict(DEMO_REQUEST), sheet, [])
+    )
+    with serve(
+        None, trs_url=recorded_trs.url, wes_url=wes.url, wes_profile="conquest"
+    ) as host:
+        for path in ("params", "runs"):
+            status, answer = _post(f"{host}/api/{path}")
+            assert status == 400
+            assert "ignores attached files" in answer["errors"][0]["message"]
     assert wes.paths == []
 
 

@@ -130,13 +130,17 @@ def github_source(url: Any) -> GitHubSource:
     )
 
 
-def from_descriptor_url(request: Any, url: Any) -> dict[str, Any]:
+def from_descriptor_url(
+    request: Any, url: Any, listed_path: str | None = None
+) -> dict[str, Any]:
     """Turn a WES run request into Conquest's, by the descriptor's URL in TRS.
 
     Args:
         request: The run request, e.g. with a TRS URL as ``workflow_url``.
         url: The ``url`` of the primary descriptor in TRS (see
             :func:`github_source`).
+        listed_path: The path that TRS lists for the primary descriptor, if
+            known: the path on GitHub has to end with it.
 
     Returns:
         The request for Conquest (see :func:`add_engine_parameters`).
@@ -145,6 +149,14 @@ def from_descriptor_url(request: Any, url: Any) -> dict[str, Any]:
         ValueError: If the URL or the request can't be used.
     """
     source = github_source(url)
+    # Finds wrong registrations; the TRS is trusted for the rest
+    if listed_path is not None and not f"/{source.path}".endswith(
+        f"/{listed_path.lstrip('/')}"
+    ):
+        raise ValueError(
+            "The file on GitHub that the TRS names isn't the primary descriptor "
+            "that it lists: their paths differ"
+        )
     return add_engine_parameters(
         request, source.revision, source.repository, source.path
     )
