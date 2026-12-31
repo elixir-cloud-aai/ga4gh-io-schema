@@ -1418,7 +1418,7 @@ class FormHandler(BaseHTTPRequestHandler):
         return self.server.schema, self.server.workflow_url
 
     def _mock_outputs(self) -> None:
-        """Serve the outputs of a workflow and its mock outputs.
+        """Serve the schema of a workflow and its mock outputs.
 
         The workflow is picked as for ``/api/schema``; the body is that of
         :func:`mock_outputs.describe`, with the files at ``/api/outputs/file``.
@@ -1438,8 +1438,10 @@ class FormHandler(BaseHTTPRequestHandler):
     def _mock_file(self) -> None:
         """Serve a listed mock output file (see :func:`mock_outputs.find_file`).
 
-        With ``max_bytes`` in the query, a larger file gets 413. Such a file
-        isn't read, nor is any file for HEAD.
+        With ``max_bytes`` in the query, a larger file gets 413; with
+        ``max_pixels``, so does an image with more pixels, and any file that
+        isn't PNG or JPEG. A file over ``max_bytes`` isn't read, nor is any
+        file for HEAD, which ``max_pixels`` therefore doesn't affect.
         """
         query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
         try:
@@ -1448,15 +1450,14 @@ class FormHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.NOT_FOUND, {"msg": "Not found"})
                 return
             media_type, file, headers = found
-            limit = query.get("max_bytes")
-            if limit is not None and not re.fullmatch("[0-9]{1,15}", limit):
-                self._send_json(HTTPStatus.BAD_REQUEST, {"msg": "Wrong max_bytes"})
-                return
-            loaded = mock_outputs.load(
-                file,
-                None if limit is None else int(limit),
-                content=self.command != "HEAD",
-            )
+            limits: dict[str, int | None] = {"max_bytes": None, "max_pixels": None}
+            for name in limits.keys() & query.keys():
+                if not re.fullmatch("[0-9]{1,15}", query[name]):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"msg": f"Wrong {name}"})
+                    return
+                limits[name] = int(query[name])
+            content = self.command != "HEAD"
+            loaded = mock_outputs.load(file, limits["max_bytes"], content=content)
         except mock_outputs.FAILURES as exc:
             self._mock_failure(exc)
             return
@@ -1465,6 +1466,13 @@ class FormHandler(BaseHTTPRequestHandler):
             self._send_json(status, {"msg": "The file is too large"})
             return
         size, data = loaded
+        if content and limits["max_pixels"] is not None:
+            # Of the bytes that are sent, not of an earlier state of the file
+            count = mock_outputs.pixels(data)
+            if count is None or count > limits["max_pixels"]:
+                message = "The image has too many pixels, or isn't PNG or JPEG"
+                self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"msg": message})
+                return
         self._send(HTTPStatus.OK, media_type, data, headers, size=size)
 
     def _mock_failure(self, exc: Exception) -> None:

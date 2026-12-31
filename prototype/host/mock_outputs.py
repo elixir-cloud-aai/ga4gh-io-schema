@@ -16,6 +16,7 @@ again on each request, so that edits show without a restart.
 import json
 import os
 import re
+import struct
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,13 @@ _FORBIDDEN = re.compile(r"[\x00-\x1f\x7f-\x9f\\/]")
 _DIRECTION = re.compile("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 _BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 
+#: The signature of a PNG file and the start of its first chunk, the header.
+_PNG_START = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+#: Markers of JPEG segments: frame headers, which hold the size of the image,
+#: and what can come before them (tables, application data, comments).
+_JPEG_FRAMES = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
+_JPEG_SEGMENTS = frozenset({0xC4, 0xCC, 0xDB, 0xDD, 0xFE, *range(0xE0, 0xF0)})
+
 #: What reading mock outputs can raise: files that can't be read or aren't
 #: valid, or JSON nested too deeply.
 FAILURES = (OSError, ValueError, RecursionError)
@@ -71,9 +79,9 @@ def describe(root: Path | None, schema: dict[str, Any], file_url: str) -> Any:
             a query.
 
     Returns:
-        ``outputs`` of the schema, and ``mock_outputs``, the normalised
-        outputs object with URLs that serve the files; each is ``None`` if
-        there is none.
+        The ``schema``, so that the page reads the outputs by the schema they
+        came with, and ``mock_outputs``, the normalised outputs object with
+        URLs that serve the files, or ``None`` if there is none.
 
     Raises:
         OSError, ValueError, RecursionError: If the mock outputs can't be read
@@ -87,10 +95,7 @@ def describe(root: Path | None, schema: dict[str, Any], file_url: str) -> Any:
         outputs = with_urls(
             found[1], lambda path: f"{file_url}?{urlencode({**ids, 'path': path})}"
         )
-    return {
-        "outputs": schema.get("properties", {}).get("outputs"),
-        "mock_outputs": outputs,
-    }
+    return {"schema": schema, "mock_outputs": outputs}
 
 
 def find_file(
@@ -152,6 +157,73 @@ def load(
         # No more than checked, also if the file grows in the meantime
         data = stream.read(size)
         return len(data), data
+
+
+def pixels(data: bytes) -> int | None:
+    """Count the pixels of an image, by its header.
+
+    A decoder allocates memory for all of them, however small the file is.
+
+    Args:
+        data: The content of the file.
+
+    Returns:
+        Width times height; ``None`` if the content isn't PNG or JPEG
+        (browsers show an image by its content, whatever its media type), or
+        its size isn't where decoders look for it.
+    """
+    size: tuple[int, int] | None = None
+    if data.startswith(_PNG_START):
+        size = _unpack(">II", data, len(_PNG_START))
+    elif data.startswith(b"\xff\xd8"):
+        size = _jpeg_size(data)
+    # A height of 0 in a JPEG file means that it follows after the first scan
+    return size[0] * size[1] or None if size else None
+
+
+def _jpeg_size(data: bytes) -> tuple[int, int] | None:
+    """Get the size in the frame header of a JPEG file.
+
+    Args:
+        data: The content of the file.
+
+    Returns:
+        The height and the width, or ``None`` if the segments before the frame
+        header, or the header itself, aren't well-formed.
+    """
+    at = 2
+    while (segment := _unpack(">BB", data, at)) and segment[0] == 0xFF:
+        marker = segment[1]
+        if marker == 0xFF:  # Fill byte
+            at += 1
+            continue
+        if marker in _JPEG_FRAMES:
+            # After the marker, the length and the precision
+            return _unpack(">HH", data, at + 5)
+        length = _unpack(">BH", data, at + 1)
+        # Without a length: no header, or the image data begins
+        if marker not in _JPEG_SEGMENTS or length is None or length[1] < 2:
+            return None
+        at += 2 + length[1]
+    return None
+
+
+def _unpack(layout: str, data: bytes, at: int) -> tuple[int, int] | None:
+    """Read two numbers.
+
+    Args:
+        layout: The format of the numbers, for :mod:`struct`.
+        data: The bytes.
+        at: Where the numbers start.
+
+    Returns:
+        The numbers, or ``None`` if the data ends before.
+    """
+    try:
+        first, second = struct.unpack_from(layout, data, at)
+    except struct.error:
+        return None
+    return first, second
 
 
 def workflow_key(schema: Any) -> Key | None:

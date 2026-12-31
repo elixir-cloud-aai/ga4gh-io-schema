@@ -32,8 +32,9 @@ const WORKFLOW = { trs_tool_id: "t", trs_version_id: "1", descriptor_type: "SMK"
 const IDS = { tool: "t", version: "1", type: "SMK" };
 /** The URL of a mock file on the host. */
 const urlOf = (path, ids = IDS) => `${FILE}?${new URLSearchParams({ ...ids, path })}`;
-/** The URL that a frame or an image loads, with the limit of its viewer. */
-const shownOf = (path, viewer) => `${urlOf(path)}&max_bytes=${LIMITS.bytes[viewer]}`;
+/** The URL that a frame or an image loads, with the limits of its viewer. */
+const shownOf = (path, viewer) =>
+  `${urlOf(path)}&max_bytes=${LIMITS.bytes[viewer]}${viewer === "image" ? `&max_pixels=${LIMITS.pixels}` : ""}`;
 
 /** The schema of a file reference with a viewer. */
 const file = (widget, more = {}) => ({
@@ -351,9 +352,9 @@ describe("rendering", () => {
 
   /** Render outputs, with the files that the host answers with. */
   async function render(properties, outputs, files = {}) {
-    answers = { object: [JSON.stringify({ outputs: { properties }, mock_outputs: outputs }), "application/json"], ...files };
+    answers = { object: [JSON.stringify({ schema: io(properties), mock_outputs: outputs }), "application/json"], ...files };
     const container = new Node("div");
-    await showOutputs(container, io(properties), "?tool=t");
+    await showOutputs(container, "?tool=t");
     return container;
   }
 
@@ -402,7 +403,7 @@ describe("rendering", () => {
     const [image] = page.all("img");
     image.listeners.error();
     assert.deepEqual(page.all("img"), []);
-    assert.match(page.text, /isn't a valid image/);
+    assert.match(page.text, /isn't a valid image, or has more than 25 million pixels/);
   });
 
   test("offers files without a viewer only through the host", async () => {
@@ -477,12 +478,13 @@ describe("rendering", () => {
     assert.match(page.text, new RegExp(`first ${LIMITS.outputs} outputs`));
   });
 
-  test("follows the hints that came with the outputs", async () => {
-    const outputs = { properties: { t: file(undefined, { title: "New" }) } };
-    answers.object = [JSON.stringify({ outputs, mock_outputs: { t: urlOf("t") } }), "application/json"];
+  test("follows the schema that came with the outputs, references included", async () => {
+    const schema = io({ t: { $ref: "#/$defs/t" } }, { $defs: { t: file(undefined, { title: "New" }) } });
+    answers.object = [JSON.stringify({ schema, mock_outputs: { t: urlOf("t") } }), "application/json"];
     const page = new Node("div");
-    await showOutputs(page, io({ t: file("html-viewer", { title: "Old" }) }), "?tool=t");
+    await showOutputs(page, "?tool=t");
     assert.equal(page.all("h2")[0].textContent, "New");
+    assert.equal(page.all("a").length, 1);
     assert.equal(requests.length, 1);
   });
 
@@ -495,7 +497,7 @@ describe("rendering", () => {
     context.after(() => (globalThis.fetch = answer));
     globalThis.fetch = stall;
     const page = new Node("div");
-    await showOutputs(page, io({}), "?tool=t");
+    await showOutputs(page, "?tool=t");
     assert.match(page.text, /can't be shown: Error: timed out/);
     globalThis.fetch = (url, options) => (url.startsWith("api/") ? answer(url, options) : stall(url, options));
     const lost = await render({ t: file("table-viewer") }, { t: urlOf("t") });
@@ -517,12 +519,12 @@ describe("rendering", () => {
     assert.equal(lost.all("a").length, 1);
     const page = new Node("div");
     answers.object = [JSON.stringify({ errors: [{ message: ATTACK }] }), "application/json"];
-    await showOutputs(page, io({}), "?tool=t");
+    await showOutputs(page, "?tool=t");
     assert.ok(page.text.includes(ATTACK));
     globalThis.fetch = async () => {
       throw new TypeError("offline");
     };
-    await showOutputs(page, io({}), "?tool=t");
+    await showOutputs(page, "?tool=t");
     assert.match(page.text, /offline/);
   });
 });

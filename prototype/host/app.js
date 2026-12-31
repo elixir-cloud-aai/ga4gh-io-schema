@@ -82,7 +82,7 @@ if (schema.errors) {
   // The form's controls are focusable: no extra stop on the panel
   document.querySelector("#panel-inputs").removeAttribute("tabindex");
   // Not awaited: the form works while the outputs load
-  showOutputs(outputs, schema, pick).then(() => {
+  showOutputs(outputs, pick).then(() => {
     // The same for the other panel, if it has anything to focus
     if (outputs.querySelector("a, iframe, [tabindex]")) {
       document.querySelector("#panel-outputs").removeAttribute("tabindex");

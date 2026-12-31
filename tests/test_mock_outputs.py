@@ -13,6 +13,7 @@ import contextlib
 import http.client
 import json
 import shutil
+import struct
 import urllib.parse
 from collections.abc import Iterator
 from pathlib import Path
@@ -122,7 +123,7 @@ def test_object_has_the_urls_of_the_host() -> None:
         status, _, body = ask(port, API)
         assert status == 200
         answer = json.loads(body)
-        assert answer["outputs"] == SCHEMA["properties"]["outputs"]
+        assert answer["schema"] == SCHEMA
         assert answer["mock_outputs"].keys() == FILES.keys()
         for name, url in answer["mock_outputs"].items():
             origin = f"http://127.0.0.1:{port}"
@@ -226,6 +227,103 @@ def test_limit_of_a_file() -> None:
         assert json.loads(body) == {"msg": "The file is too large"}
         for wrong in ("x", "-1", "1.5", "%C2%B2", "9" * 20):
             assert ask(port, f"{path}&max_bytes={wrong}")[0] == 400
+
+
+def png(width: int, height: int) -> bytes:
+    """Build the start of a PNG file.
+
+    Args:
+        width: Its width in pixels.
+        height: Its height in pixels.
+
+    Returns:
+        The signature and the start of the header chunk.
+    """
+    return b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", width, height)
+
+
+def jpeg(width: int, height: int, before: bytes = b"", marker: int = 0xC0) -> bytes:
+    """Build the start of a JPEG file.
+
+    Args:
+        width: Its width in pixels.
+        height: Its height in pixels.
+        before: What comes before the frame header.
+        marker: The second byte of the marker of the frame header.
+
+    Returns:
+        The start of the file, up to the size in the frame header.
+    """
+    frame = struct.pack(">BBHBHH", 0xFF, marker, 17, 8, height, width)
+    return b"\xff\xd8" + before + frame
+
+
+#: A JPEG segment that holds the start of another image, as EXIF data does.
+THUMBNAIL = b"\xff\xe1" + struct.pack(">H", 2 + len(jpeg(1, 1))) + jpeg(1, 1)
+
+
+@pytest.mark.parametrize(
+    ("data", "count"),
+    [
+        (png(640, 480), 640 * 480),
+        (png(2**31 - 1, 2**31 - 1), (2**31 - 1) ** 2),
+        (jpeg(640, 480), 640 * 480),
+        (jpeg(65535, 65535, marker=0xC2), 65535**2),
+        # The size of the image, not that of the thumbnail before it
+        (jpeg(640, 480, THUMBNAIL), 640 * 480),
+        # A table, whose marker is among those of the frame headers
+        (jpeg(640, 480, b"\xff\xc4\x00\x04\x00\x00"), 640 * 480),
+        (jpeg(640, 480, b"\xff\xff"), 640 * 480),
+        # No size, or not where decoders look for it
+        (png(0, 480), None),
+        (jpeg(640, 0), None),
+        (png(640, 480)[:-1], None),
+        (jpeg(640, 480)[:-1], None),
+        (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIDAT" + b"\x00\x00\x00\x01" * 2, None),
+        (b"\xff\xd8", None),
+        (b"\xff\xd8\xff", None),
+        (jpeg(640, 480, b"\x00"), None),
+        (jpeg(640, 480, b"\xff\xda\x00\x02"), None),
+        (jpeg(640, 480, b"\xff\xe1\x00\x00"), None),
+        (jpeg(640, 480, b"\xff\xe1\xff\xff"), None),
+        # Browsers show these by their content, whatever the media type
+        (b"GIF89a\x01\x00\x01\x00", None),
+        (b"RIFF\x00\x00\x00\x00WEBPVP8X", None),
+        (b"", None),
+    ],
+)
+def test_pixels_of_an_image(data: bytes, count: int | None) -> None:
+    """Test the number of pixels that a decoder would allocate.
+
+    Args:
+        data: The start of a file.
+        count: The number of pixels, or ``None`` if it's unknown.
+    """
+    assert mock_outputs.pixels(data) == count
+
+
+def test_limit_of_the_pixels(workflow: Path) -> None:
+    """Test that a small file with a huge image isn't served to a viewer."""
+    path = file_path("results/plot.png")
+    plot = workflow / "mock-outputs" / "results" / "plot.png"
+    content = plot.read_bytes()
+    count = mock_outputs.pixels(content)
+    assert count is not None
+    with serve(workflow.parent) as port:
+        assert ask(port, f"{path}&max_pixels={count}")[2] == content
+        assert ask(port, f"{path}&max_pixels={count - 1}")[0] == 413
+        for data in (png(50_000, 50_000), b"GIF89a\x01\x00\x01\x00"):
+            plot.write_bytes(data)
+            status, headers, body = ask(port, f"{path}&max_pixels=25000000")
+            assert status == 413
+            assert headers["Content-Type"] == "application/json"
+            assert json.loads(body) == {
+                "msg": "The image has too many pixels, or isn't PNG or JPEG"
+            }
+            # HEAD doesn't read the file; downloads have no limit
+            assert ask(port, f"{path}&max_pixels=1", "HEAD")[0] == 200
+            assert ask(port, f"{path}&download=1")[2] == data
+        assert ask(port, f"{path}&max_pixels=x")[0] == 400
 
 
 def test_only_get_and_head() -> None:
@@ -415,7 +513,7 @@ def test_edits_show_without_a_restart(workflow: Path) -> None:
 
 def test_workflows_without_mock_outputs(workflow: Path) -> None:
     """Test a host without the option, and workflows without an object."""
-    nothing = {"outputs": SCHEMA["properties"]["outputs"], "mock_outputs": None}
+    nothing = {"schema": SCHEMA, "mock_outputs": None}
     with serve(None) as port:
         assert json.loads(ask(port, API)[2]) == nothing
         assert ask(port, file_path("results/log.txt"))[0] == 404

@@ -24,6 +24,9 @@ export const LIMITS = {
   text: 1000,
   /** Size of a file, in bytes, by viewer. */
   bytes: { table: 1024 ** 2, html: 5 * 1024 ** 2, image: 5 * 1024 ** 2 },
+  /** Pixels of an image: browsers need 4 bytes for each, whatever the size of
+   * the file. */
+  pixels: 25_000_000,
   /** Time for an answer of the host, which may ask the TRS first, in ms. */
   wait: 60_000,
 };
@@ -109,15 +112,16 @@ export function fileOf(uri, page, workflow) {
 
 /**
  * Get the URL of a file for a frame or an image, which the browser loads
- * itself: the host refuses a file over the limit of the viewer, also if it
- * has grown since its headers were checked.
+ * itself: the host refuses a file over the limits of the viewer, also if it
+ * has changed since its headers were checked.
  *
  * @param {{url: string}} file The file (see `fileOf`).
  * @param {string} viewer The viewer (`html` or `image`).
  * @returns {string} The URL.
  */
 export function limitedUrl(file, viewer) {
-  return `${file.url}&max_bytes=${LIMITS.bytes[viewer]}`;
+  const url = `${file.url}&max_bytes=${LIMITS.bytes[viewer]}`;
+  return viewer === "image" ? `${url}&max_pixels=${LIMITS.pixels}` : url;
 }
 
 /**

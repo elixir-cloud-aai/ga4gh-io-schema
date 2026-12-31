@@ -274,14 +274,17 @@ of a made-up run (`mock-outputs.json`), whose URIs start with
 `https://mock-run.example.org/outputs/`, and the files (`mock-outputs/`):
 
 - `GET /api/outputs`, with the query that picks a workflow, as for
-  `/api/schema`: `{"outputs": {...}, "mock_outputs": {...}}`, the `outputs`
-  of the IO schema and the normalised outputs object, with the URLs of the
-  files on the host. `outputs` is `null` if the schema has none, and
-  `mock_outputs` if the workflow has none.
+  `/api/schema`: `{"schema": {...}, "mock_outputs": {...}}`, the IO schema
+  and the normalised outputs object, with the URLs of the files on the host.
+  The page reads the outputs by this schema, so that both are of the same
+  state after an edit. `mock_outputs` is `null` if the workflow has none.
 - `GET /api/outputs/file?tool=...&version=...&type=...&path=...`: a file, by
   the URL in the object. With `&download=1`, it comes as an attachment
   (`Content-Disposition`), for outputs that a page offers for download. With
-  `&max_bytes=N`, a file of more than `N` bytes gets `413`.
+  `&max_bytes=N`, a file of more than `N` bytes gets `413`. With
+  `&max_pixels=N`, so does an image of more than `N` pixels, by the size in
+  its header, and any file that isn't PNG or JPEG by its content; `HEAD`
+  doesn't read the file and ignores this limit.
 
 The host answers `HEAD` as `GET`, without the body, for these and all its
 other paths. The directory is found by the ids in `x-ga4gh-workflow`, and
@@ -310,16 +313,22 @@ by sample, has one entry per file, with the viewer of `items` or
 | --- | --- | --- | --- |
 | `table-viewer` | A table with the first record as its header, each cell set as text | `text/csv` (with quotes), `text/tab-separated-values` (without) | 1 MiB; the first 100 rows and 50 columns |
 | `html-viewer` | A frame with an empty `sandbox` attribute, which loads the file from the host with the policy above | `text/html` with that policy | 5 MiB |
-| `custom:image-viewer` | An image | `image/png`, `image/jpeg`; not SVG, which can hold scripts | 5 MiB |
+| `custom:image-viewer` | An image | `image/png`, `image/jpeg`; not SVG, which can hold scripts | 5 MiB; 25 million pixels |
 | None, or another | A download link | Any file | |
 
 - **Checks first:** the page checks the content type and the size that the
   host sends before a viewer gets the file. A file that doesn't pass, or
   is too large, gets a note and the download link; so does one whose check
   takes longer than 60 seconds. Frames and images load the file by a URL with
-  `max_bytes`, so the limit also holds if the file has grown since. The host sets the content
-  type by the extension of the file (`.csv`, `.tsv`, `.html`, `.png`,
-  `.jpg`, `.jpeg` or `.txt`); all others are only bytes, for download.
+  `max_bytes`, so the limit also holds if the file has grown since. The host
+  sets the content type by the extension of the file (`.csv`, `.tsv`,
+  `.html`, `.png`, `.jpg`, `.jpeg` or `.txt`); all others are only bytes, for
+  download.
+- **Small files, huge images:** a small file can hold an image that takes
+  gigabytes of memory to show. The URL of an image therefore has
+  `max_pixels`, too: the host reads the size of the image from the bytes that
+  it sends, and refuses those over the limit. This doesn't cover images
+  inside a report.
 - **Only files on the host:** the page fetches and links a URL only if its
   scheme is `http` or `https` and it is one of the host's own file URLs, for
   the picked workflow. Any other value (for example, `javascript:`, or the URL
@@ -366,8 +375,8 @@ What the proof of concept leaves out, on purpose:
   normaliser](../tools/outputs.md), and the files from the storage of the
   run, through a proxy that does what the host does here.
 - **Simple viewers:** at most 50 outputs, 20 values per output and the
-  limits of the table in [Mock outputs](#mock-outputs); images are checked
-  by the size of the file, not by their dimensions; a table can't be sorted
+  limits of the table in [Mock outputs](#mock-outputs), and no way to page
+  through the rest, which the tab says it leaves out; a table can't be sorted
   or searched; a frame has a fixed height; there is no viewer for text files;
   directories and values that aren't files show as text, cut at 1000
   characters; and hints behind `allOf`, `anyOf` or `oneOf` aren't followed

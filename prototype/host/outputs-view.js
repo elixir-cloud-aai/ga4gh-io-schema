@@ -39,12 +39,11 @@ const note = (text) => element("p", { class: "note" }, text);
  * Show the mock outputs of a workflow.
  *
  * @param {HTMLElement} container The element to show them in.
- * @param {object} schema The IO schema, validated by the host.
  * @param {string} pick The query that picks the workflow.
  * @returns {Promise<void>} Settles when all outputs are shown; failures are
  *   shown, too.
  */
-export async function showOutputs(container, schema, pick) {
+export async function showOutputs(container, pick) {
   try {
     const signal = AbortSignal.timeout(LIMITS.wait);
     const body = await (await fetch(`api/outputs${pick}`, { signal })).json();
@@ -53,11 +52,10 @@ export async function showOutputs(container, schema, pick) {
     } else if (!body.mock_outputs) {
       container.replaceChildren(note("This workflow has no mock outputs."));
     } else {
-      // The hints that came with the outputs: the schema may have been edited
-      // since the page got it
-      const current = { ...schema, properties: { ...schema.properties, outputs: body.outputs } };
-      const outputs = outputsOf(current, body.mock_outputs);
-      const workflow = schema["x-ga4gh-workflow"];
+      // The schema that came with the outputs, validated by the host: it may
+      // have been edited since the page got the one of the form
+      const outputs = outputsOf(body.schema, body.mock_outputs);
+      const workflow = body.schema["x-ga4gh-workflow"];
       const pending = [];
       container.replaceChildren(
         ...outputs.slice(0, LIMITS.outputs).map((output) => renderOutput(output, workflow, pending)),
@@ -177,7 +175,8 @@ const RENDER = {
 
   image: (file, name, answer, view) => {
     const image = element("img", { alt: name });
-    image.addEventListener("error", () => view.replaceChildren(note("The file isn't a valid image.")));
+    const problem = `The file isn't a valid image, or has more than ${LIMITS.pixels / 1e6} million pixels.`;
+    image.addEventListener("error", () => view.replaceChildren(note(problem)));
     image.setAttribute("src", limitedUrl(file, "image"));
     return [image];
   },
