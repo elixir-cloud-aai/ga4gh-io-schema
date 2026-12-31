@@ -578,6 +578,134 @@ def test_engine_parameters() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("workflow_type", "name"),
+    [("WDL", "main_workflow_path"), ("NFL", "main_script"), ("SMK", "snakefile")],
+)
+def test_engine_parameters_by_workflow_type(workflow_type: str, name: str) -> None:
+    """Conquest names the main workflow by the workflow type."""
+    request = conquest.add_engine_parameters(
+        {"workflow_type": workflow_type}, SHA, main_workflow_path="a/main"
+    )
+    assert request["workflow_engine_parameters"] == {"revision": SHA, name: "a/main"}
+
+
+@pytest.mark.parametrize("workflow_type", ["CWL", None, ["WDL"]])
+def test_engine_parameters_need_a_known_workflow_type(workflow_type: Any) -> None:
+    """A request of a type that Conquest doesn't run is an error."""
+    with pytest.raises(ValueError, match="only workflows of the types WDL, NFL, SMK"):
+        conquest.add_engine_parameters({"workflow_type": workflow_type}, SHA)
+
+
+RAW = "https://raw.githubusercontent.com"
+BLOB = f"https://github.com/owner/repo.name/blob/{SHA}"
+
+
+@pytest.mark.parametrize(
+    ("url", "path"),
+    [
+        (f"{RAW}/owner/repo.name/{SHA}/main.nf", "main.nf"),
+        (
+            f"{RAW}/owner/repo.name/{SHA}/a-b/c_d/v1.0/Snakefile",
+            "a-b/c_d/v1.0/Snakefile",
+        ),
+        (f"{BLOB}/main.nf", "main.nf"),
+        (f"{BLOB}/.hidden/..a/main.wdl", ".hidden/..a/main.wdl"),
+    ],
+)
+def test_github_source(url: str, path: str) -> None:
+    """Both forms of a GitHub URL give the repository, the commit and the path."""
+    assert conquest.github_source(url) == conquest.GitHubSource(
+        "https://github.com/owner/repo.name", SHA, path
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        None,
+        "",
+        [f"{BLOB}/main.nf"],
+        # Not GitHub, or not its host over https without anything else
+        "http://trs-stub:8080/ga4gh/trs/v2/tools/t/versions/v/PLAIN_WDL/descriptor/a.wdl",
+        f"http://github.com/owner/repo/blob/{SHA}/main.nf",
+        f"https://github.com.evil.example/owner/repo/blob/{SHA}/main.nf",
+        f"https://evil.example/https://github.com/owner/repo/blob/{SHA}/main.nf",
+        f"https://github.com@evil.example/owner/repo/blob/{SHA}/main.nf",
+        f"https://user:pw@github.com/owner/repo/blob/{SHA}/main.nf",
+        f"https://github.com:8443/owner/repo/blob/{SHA}/main.nf",
+        f"https://rawXgithubusercontent.com/owner/repo/{SHA}/main.nf",
+        # The path of the other host
+        f"{RAW}/owner/repo/blob/{SHA}/main.nf",
+        f"https://github.com/owner/repo/{SHA}/main.nf",
+        f"https://github.com/owner/repo/raw/{SHA}/main.nf",
+        # Not a full commit SHA
+        f"{RAW}/owner/repo/main/main.nf",
+        f"{RAW}/owner/repo/{SHA[:7]}/main.nf",
+        f"{RAW}/owner/repo/{SHA}0/main.nf",
+        f"{RAW}/owner/repo/{SHA.upper()}/main.nf",
+        f"{RAW}/owner/repo/refs/heads/{SHA}/main.nf",
+        # Not a repository
+        f"{RAW}/../repo/{SHA}/main.nf",
+        f"{RAW}/owner/../{SHA}/main.nf",
+        f"{RAW}/owner/./{SHA}/main.nf",
+        f"{RAW}/owner/repo.git/{SHA}/main.nf",
+        f"{RAW}/ow%6eer/repo/{SHA}/main.nf",
+        # Not a plain path in it
+        f"{RAW}/owner/repo/{SHA}",
+        f"{RAW}/owner/repo/{SHA}/",
+        f"{BLOB}/..",
+        f"{BLOB}/../main.nf",
+        f"{BLOB}/a/../../main.nf",
+        f"{BLOB}/a/./main.nf",
+        f"{BLOB}/a//main.nf",
+        f"{BLOB}//main.nf",
+        f"{BLOB}/a/",
+        f"{BLOB}/%2e%2e/main.nf",
+        f"{BLOB}/a%2f..%2fmain.nf",
+        f"{BLOB}/a\\main.nf",
+        f"{BLOB}/-main.nf",
+        f"{BLOB}/a b.nf",
+        f"{BLOB}/m\u00e4in.nf",
+        f"{BLOB}/main.nf?token=secret",
+        f"{BLOB}/main.nf#L1",
+        f"{BLOB}/main.nf\n",
+        f" {BLOB}/main.nf",
+        f"{BLOB}/{'a' * 5000}",
+    ],
+)
+def test_github_source_refuses_other_urls(url: Any) -> None:
+    """Any other URL is an error, which doesn't repeat it."""
+    with pytest.raises(ValueError, match="at a full commit SHA") as info:
+        conquest.github_source(url)
+    assert "secret" not in str(info.value)
+
+
+def test_from_descriptor_url() -> None:
+    """A run request with a TRS URL becomes one that Conquest accepts."""
+    request = {
+        "workflow_params": {"a": 1},
+        "workflow_type": "SMK",
+        "workflow_url": "https://trs.example.org/x",
+    }
+    assert conquest.from_descriptor_url(request, f"{BLOB}/a/Snakefile") == {
+        "workflow_params": {"a": 1},
+        "workflow_type": "SMK",
+        "workflow_url": "https://github.com/owner/repo.name",
+        "workflow_engine_parameters": {"revision": SHA, "snakefile": "a/Snakefile"},
+    }
+    assert request["workflow_url"] == "https://trs.example.org/x"
+
+
+def test_registered_url_becomes_the_demo_request() -> None:
+    """The URL that ``register.py`` writes gives the parameters of ``run``."""
+    descriptor = register.build_payload(SHA)["versions"][0]["files"][0]
+    request = {"workflow_type": "WDL"}
+    assert conquest.from_descriptor_url(
+        request, descriptor["file_wrapper"]["url"]
+    ) == conquest.add_engine_parameters(request, SHA)
+
+
 def test_request_command(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

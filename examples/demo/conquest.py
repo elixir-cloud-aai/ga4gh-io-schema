@@ -7,7 +7,10 @@
 Conquest runs workflows from a GitHub repository at a commit, not from TRS:
 a run request names the repository as ``workflow_url`` and the commit and
 the main workflow file in ``workflow_engine_parameters``. ``ga4gh-io-schema
-wes-params`` stays server-neutral, so this script adds them.
+wes-params`` stays server-neutral, so this script adds them. The host of the
+form (``prototype/host/form_host.py``) does the same with ``--wes-profile
+conquest``, by :func:`from_descriptor_url`. Both are workarounds until Conquest
+runs workflows from TRS URLs (anuragxxd/conquest#22, anuragxxd/conquest#23).
 
 Subcommands:
 
@@ -25,12 +28,13 @@ variable ``WES_TOKEN``.
 
 import argparse
 import json
+import re
 import sys
 import time
 import urllib.parse
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from demo_http import HTTPError, request_json
 from jsonschema.exceptions import ValidationError
@@ -52,10 +56,98 @@ DEFAULT_MAIN_WORKFLOW_PATH = f"{REPOSITORY_DIR}/demo.wdl"
 CONQUEST_SCHEMES = ("https", "s3")
 #: Name of the environment variable with the access token.
 TOKEN_ENV = "WES_TOKEN"
+#: Conquest's engine parameter with the path of the main workflow file, by
+#: the ``workflow_type`` of the request; it runs no other types.
+MAIN_WORKFLOW_PARAMETERS = {
+    "WDL": "main_workflow_path",
+    "NFL": "main_script",
+    "SMK": "snakefile",
+}
+#: Longest URL of a primary descriptor that is parsed.
+MAX_URL = 2048
+#: A file of a GitHub repository at a full commit SHA, by its raw URL or its
+#: page. An allow-list, as the URL comes from a TRS: no user, port, query,
+#: fragment or percent-encoding, and no ``.``, ``..`` or empty segment or
+#: leading ``-`` in the path. The repository is checked further by
+#: ``check_repository``.
+_GITHUB_FILE = re.compile(
+    r"https://(?:raw\.githubusercontent\.com/(?P<raw>[\w.-]+/[\w.-]+)"
+    r"|github\.com/(?P<page>[\w.-]+/[\w.-]+)/blob)"
+    r"/(?P<revision>[0-9a-f]{40})"
+    r"/(?P<path>(?!-)(?!\.{1,2}(?:/|\Z))[\w.-]+(?:/(?!\.{1,2}(?:/|\Z))[\w.-]+)*)",
+    re.ASCII,
+)
 #: States of WES runs that don't change any more.
 FINAL_STATES = frozenset(
     {"COMPLETE", "EXECUTOR_ERROR", "SYSTEM_ERROR", "CANCELED", "PREEMPTED"}
 )
+
+
+class GitHubSource(NamedTuple):
+    """A file of a GitHub repository at a commit.
+
+    Attributes:
+        repository: Root URL of the repository.
+        revision: Full commit SHA.
+        path: Path of the file in the repository.
+    """
+
+    repository: str
+    revision: str
+    path: str
+
+
+def github_source(url: Any) -> GitHubSource:
+    """Find the repository, the commit and the path that a GitHub URL names.
+
+    Args:
+        url: The ``url`` of a primary descriptor in TRS (untrusted):
+            ``https://raw.githubusercontent.com/<owner>/<repo>/<sha>/<path>``
+            or ``https://github.com/<owner>/<repo>/blob/<sha>/<path>``.
+
+    Returns:
+        The file.
+
+    Raises:
+        ValueError: If the URL is anything else. The message doesn't repeat
+            the URL, whose query may hold a token.
+    """
+    if isinstance(url, str) and len(url) <= MAX_URL:
+        match = _GITHUB_FILE.fullmatch(url)
+        if match:
+            repository = f"https://github.com/{match['raw'] or match['page']}"
+            try:
+                check_repository(repository)
+            except ValueError:
+                pass
+            else:
+                return GitHubSource(repository, match["revision"], match["path"])
+    raise ValueError(
+        "Conquest runs workflows from GitHub only, and the URL of the primary "
+        "descriptor in TRS isn't that of a file on GitHub at a full commit SHA: "
+        "https://raw.githubusercontent.com/<owner>/<repo>/<sha>/<path> or "
+        "https://github.com/<owner>/<repo>/blob/<sha>/<path>"
+    )
+
+
+def from_descriptor_url(request: Any, url: Any) -> dict[str, Any]:
+    """Turn a WES run request into Conquest's, by the descriptor's URL in TRS.
+
+    Args:
+        request: The run request, e.g. with a TRS URL as ``workflow_url``.
+        url: The ``url`` of the primary descriptor in TRS (see
+            :func:`github_source`).
+
+    Returns:
+        The request for Conquest (see :func:`add_engine_parameters`).
+
+    Raises:
+        ValueError: If the URL or the request can't be used.
+    """
+    source = github_source(url)
+    return add_engine_parameters(
+        request, source.revision, source.repository, source.path
+    )
 
 
 def add_engine_parameters(
@@ -74,22 +166,31 @@ def add_engine_parameters(
 
     Returns:
         A copy of the request, with ``workflow_url`` set to the repository
-        and ``workflow_engine_parameters`` to the revision and the path.
+        and ``workflow_engine_parameters`` to the revision and the path, by
+        the name that Conquest has for the ``workflow_type`` (see
+        :data:`MAIN_WORKFLOW_PARAMETERS`).
 
     Raises:
-        ValueError: If the request isn't a JSON object, or the revision or
-            the repository is malformed.
+        ValueError: If the request isn't a JSON object, the revision or the
+            repository is malformed, or Conquest doesn't run the
+            ``workflow_type``.
     """
     if not isinstance(request, dict):
         raise ValueError("The run request must be a JSON object")
     check_revision(revision)
     check_repository(repository)
+    workflow_type = request.get("workflow_type")
+    if workflow_type not in tuple(MAIN_WORKFLOW_PARAMETERS):
+        raise ValueError(
+            "Conquest runs only workflows of the types "
+            f"{', '.join(MAIN_WORKFLOW_PARAMETERS)} (workflow_type)"
+        )
     return {
         **request,
         "workflow_url": repository,
         "workflow_engine_parameters": {
             "revision": revision,
-            "main_workflow_path": main_workflow_path,
+            MAIN_WORKFLOW_PARAMETERS[workflow_type]: main_workflow_path,
         },
     }
 
