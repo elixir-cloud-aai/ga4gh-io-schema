@@ -286,6 +286,13 @@ THUMBNAIL = b"\xff\xe1" + struct.pack(">H", 2 + len(jpeg(1, 1))) + jpeg(1, 1)
         (jpeg(640, 480, b"\xff\xda\x00\x02"), None),
         (jpeg(640, 480, b"\xff\xe1\x00\x00"), None),
         (jpeg(640, 480, b"\xff\xe1\xff\xff"), None),
+        # As many steps as are read, and one more
+        (jpeg(640, 480, b"\xff" * 999), 640 * 480),
+        (jpeg(640, 480, b"\xff" * 1000), None),
+        (jpeg(640, 480, THUMBNAIL * 1000), None),
+        # As many scans as are decoded, and one more
+        (jpeg(640, 480) + b"\xff\xda" * 100, 640 * 480),
+        (jpeg(640, 480) + b"\xff\xda" * 101, None),
         # Browsers show these by their content, whatever the media type
         (b"GIF89a\x01\x00\x01\x00", None),
         (b"RIFF\x00\x00\x00\x00WEBPVP8X", None),

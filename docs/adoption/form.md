@@ -327,8 +327,9 @@ by sample, has one entry per file, with the viewer of `items` or
 - **Small files, huge images:** a small file can hold an image that takes
   gigabytes of memory to show. The URL of an image therefore has
   `max_pixels`, too: the host reads the size of the image from the bytes that
-  it sends, and refuses those over the limit. This doesn't cover images
-  inside a report.
+  it sends, and refuses those over the limit. It also refuses JPEG files with
+  more than 100 scans, which take minutes to decode. This doesn't cover
+  images inside a report.
 - **Only files on the host:** the page fetches and links a URL only if its
   scheme is `http` or `https` and it is one of the host's own file URLs, for
   the picked workflow. Any other value (for example, `javascript:`, or the URL

@@ -58,6 +58,12 @@ _PNG_START = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
 #: and what can come before them (tables, application data, comments).
 _JPEG_FRAMES = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
 _JPEG_SEGMENTS = frozenset({0xC4, 0xCC, 0xDB, 0xDD, 0xFE, *range(0xE0, 0xF0)})
+#: Segments and fill bytes to read before the frame header: files have a few
+#: dozen at most, and reading millions would keep the host busy.
+_JPEG_MAX_STEPS = 1000
+#: Scans of a JPEG file: progressive ones have about ten. Decoders go over the
+#: whole image for each, so that thousands would keep the browser busy.
+_JPEG_MAX_SCANS = 100
 
 #: What reading mock outputs can raise: files that can't be read or aren't
 #: valid, or JSON nested too deeply.
@@ -169,13 +175,14 @@ def pixels(data: bytes) -> int | None:
 
     Returns:
         Width times height; ``None`` if the content isn't PNG or JPEG
-        (browsers show an image by its content, whatever its media type), or
-        its size isn't where decoders look for it.
+        (browsers show an image by its content, whatever its media type), its
+        size isn't where decoders look for it, or it is a JPEG file with more
+        than :data:`_JPEG_MAX_SCANS` scans.
     """
     size: tuple[int, int] | None = None
     if data.startswith(_PNG_START):
         size = _unpack(">II", data, len(_PNG_START))
-    elif data.startswith(b"\xff\xd8"):
+    elif data.startswith(b"\xff\xd8") and data.count(b"\xff\xda") <= _JPEG_MAX_SCANS:
         size = _jpeg_size(data)
     # A height of 0 in a JPEG file means that it follows after the first scan
     return size[0] * size[1] or None if size else None
@@ -192,7 +199,10 @@ def _jpeg_size(data: bytes) -> tuple[int, int] | None:
         header, or the header itself, aren't well-formed.
     """
     at = 2
-    while (segment := _unpack(">BB", data, at)) and segment[0] == 0xFF:
+    for _ in range(_JPEG_MAX_STEPS):
+        segment = _unpack(">BB", data, at)
+        if segment is None or segment[0] != 0xFF:
+            return None
         marker = segment[1]
         if marker == 0xFF:  # Fill byte
             at += 1
