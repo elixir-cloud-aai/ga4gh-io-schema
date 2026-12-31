@@ -151,7 +151,7 @@ def from_descriptor_url(
     source = github_source(url)
     # Finds wrong registrations; the TRS is trusted for the rest
     if listed_path is not None and not f"/{source.path}".endswith(
-        f"/{listed_path.lstrip('/')}"
+        "/" + "/".join(part for part in listed_path.split("/") if part not in ("", "."))
     ):
         raise ValueError(
             "The file on GitHub that the TRS names isn't the primary descriptor "

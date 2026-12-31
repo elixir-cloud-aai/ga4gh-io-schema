@@ -703,6 +703,7 @@ def test_from_descriptor_url() -> None:
         ("Snakefile", True),
         ("a/Snakefile", True),
         ("/a/Snakefile", True),
+        ("/./a//Snakefile", True),
         ("file", False),
         ("b/Snakefile", False),
         ("x/a/Snakefile", False),
