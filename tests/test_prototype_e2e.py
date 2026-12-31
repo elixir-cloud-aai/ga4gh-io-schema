@@ -422,7 +422,7 @@ def test_mock_outputs_come_from_the_checkout() -> None:
     schema = SEEDED[directory]
     status, body = call(f"/api/outputs{pick(schema)}")
     assert status == 200
-    assert body["outputs"] == schema["properties"]["outputs"]
+    assert body["schema"] == schema
     files = body["mock_outputs"]
     assert files.keys() == {"report", "summary", "plot", "log"}
     # Same origin as the page
