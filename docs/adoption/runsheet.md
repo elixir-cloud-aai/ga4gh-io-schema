@@ -49,14 +49,14 @@ checkout of this repository, without a network once the image is built.
 
 | Time | Step | What to do | What the screen shows | What to say |
 | --- | --- | --- | --- | --- |
-| 0:00 | 1. The portal | Show the page, open the list "Workflow in TRS" in the header. | The tabs Inputs (open) and Outputs (empty for now), a banner (no WES, nothing is sent) and five workflows: the WDL demo, one workflow each in CWL and Snakemake (SMK), and two in Nextflow (NFL). | The page plays a portal that knows a TRS and nothing about any workflow. The list is `GET /tools` of a TRS stub. |
+| 0:00 | 1. The portal | Show the page, open the list "Workflow in TRS" in the header. | The tabs Inputs (open) and Outputs, a banner (no WES, nothing is sent) and five workflows: the WDL demo, one workflow each in CWL and Snakemake (SMK), and two in Nextflow (NFL). | The page plays a portal that knows a TRS and nothing about any workflow. The list is `GET /tools` of a TRS stub. |
 | 1:00 | 2. Discovery | Pick "I/O Schema demo 1.1.0 (WDL)". | The form: aligned reads, a slider for the mapping quality, radio buttons for the read filter ([screenshot](../assets/prototype/form-errors.png)). | The host found `ga4gh-io.schema.json` next to the descriptor by the publishing convention, validated it against the profile, and checked that it names this tool version and the checksum of `demo.wdl`. TRS needed no change. |
 | 2:30 | 3. Validation | Paste the reads URL, set the mapping quality to 61, Submit. | Under the slider: "The minimum mapping quality is a whole number from 0 to 60"; no run request. | The rules and the message come from the workflow's author, in the schema; the portal has none of its own. |
 | 3:30 | 4. Run request | Set 20, pick `proper_pairs`, Submit. | The WES run request: `workflow_params` with names like `io_schema_demo.min_mapq`, `workflow_type` `WDL`, `workflow_url` the TRS URL of `demo.wdl` ([screenshot](../assets/prototype/run-request.png)). | The engine binding for WDL qualified the names; the user never chose a workflow type or wrote engine parameters. It isn't sent: there is no WES in the demo. |
 | 4:30 | 5. Other languages | Pick "Greetings 1.0.0 (NFL)", put three names in, pick `fr`, tick "Shout", Submit. Then pick "Little report", "Count words" and "Sample sheet" briefly. | A text area (one name per line), radio buttons, a slider, a checkbox, "Advanced"; the run request with plain Nextflow parameters ([screenshot](../assets/prototype/greetings.png)). The report has a date picker and a colour picker; Count words a file field and a dropdown; Sample sheet a file field for the URL of a CSV sample sheet, or a table to fill in (see [the optional step](#optional-fill-in-a-sample-sheet)). | Same form, same host, four languages; the bindings differ (WDL qualifies names, CWL turns files into `File` objects), the schema keywords don't. |
 | 6:30 | 6. Play: change the form | In the editor, in the Greetings schema, under `"times"`, change `"maximum": 5` to `"maximum": 10` and `"x-ga4gh-ui-widget": "slider"` to `"x-ga4gh-ui-widget": "number"` (see [the edits](#the-edits)). Save, reload the page, pick "Greetings". | "How many times" is a number field now, and 9 is accepted. | The schema is the contract: the author edits it, every portal follows. No rebuild, no restart. |
 | 7:30 | 7. Play: drift | At the end of `wc.cwl`, add the line `# changed`. Save, pick "Count words". | "The schema may not match the workflow: x-ga4gh-workflow.checksum (sha-256) is …, but the primary descriptor has …"; no form ([screenshot](../assets/prototype/drift.png)). | The schema names the checksum of the descriptor it describes; when the workflow changes and the schema doesn't, the client refuses it instead of rendering a wrong form. |
-| 8:30 | 8. Wrap up | Undo both edits (or `git checkout -- examples/workflows`), reload. Show the testbed page's table of parts. | The forms are back. | Real: the profile, validator, workflow block check, request builder, form. Mocked: the TRS, and the outputs of "Little report", which the page doesn't show yet. Absent: a WES and runs. What we ask the work stream: see the [open questions](../roadmap.md#open-questions). |
+| 8:30 | 8. Wrap up | Undo both edits (or `git checkout -- examples/workflows`), reload. Show the testbed page's table of parts. | The forms are back. | Real: the profile, validator, workflow block check, request builder, form. Mocked: the TRS, and the outputs of "Little report" (see [the optional step](#optional-look-at-the-outputs)). Absent: a WES and runs. What we ask the work stream: see the [open questions](../roadmap.md#open-questions). |
 
 Afterwards: `make demo-down`, and `git status` to check that nothing is
 left changed (`git checkout -- examples/workflows` restores the files;
@@ -81,6 +81,21 @@ What to say: the author described the columns once, in the schema; the
 portal turns that into a table, checks the cells and writes the file that
 the workflow reads, by the rules of the profile. Use made-up rows only: the
 cells become part of the request.
+
+### Optional: look at the outputs
+
+If there is another minute, after step 5:
+
+1. Pick "Little report 1.1.0 (SMK)" and open the tab Outputs. Under a banner
+   that says "Mock data": the report in a frame, a table of word counts, a
+   plot, and a download link for the log
+   ([screenshot](../assets/prototype/outputs.png)).
+2. Point at `<b>markup</b>` in the table, which is text, and at "No script
+   ran in this report." at the end of the report.
+
+What to say: no workflow ran; the files are made up. The schema that made the
+form also says how to show the results, and the page treats every file as
+untrusted.
 
 ### The edits
 

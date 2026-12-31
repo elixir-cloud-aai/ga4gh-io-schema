@@ -147,7 +147,9 @@ or an unverified checksum for the state and the primary descriptor.
 | `form.js` | The logic of the form, without the DOM: the control of each input, hidden inputs, and how the text of a control becomes a value. |
 | `io-schema-form.js` | `<io-schema-form>`, a plain web component that renders the fields of `form.js` and emits the values. |
 | `index.html`, `app.js`, `form.css` | The page: fetches the schema, renders the form, sends the values to the host and shows the run request with its attachments, the run, or the errors. `form.css` is plain CSS with no external fonts or files, so the page works offline; each colour has a light and a dark value. |
-| `tabs.js` | The tabs of the page, Inputs (the form and the run request) and Outputs (a placeholder for now), with the keys of the ARIA tab pattern; the open tab is kept in the URL fragment (`#outputs`). |
+| `outputs.js` | The logic of the Outputs tab, without the DOM: the viewer of each output, the URLs that may be used, the limits, and how a table is read. |
+| `outputs-view.js` | Renders the [mock outputs](#mock-outputs) by their viewers, or as downloads. |
+| `tabs.js` | The tabs of the page, Inputs (the form and the run request) and Outputs (the mock outputs), with the keys of the ARIA tab pattern; the open tab is kept in the URL fragment (`#outputs`). |
 | `theme.js` | The colour scheme of the page: the system's, or light or dark as picked with the buttons in the header and kept in the browser's `localStorage`. Runs before the page is painted, so that it doesn't flash in the other scheme. |
 
 The steps of the [guide for portals and clients](portals.md#guide-for-portals-and-clients)
@@ -256,7 +258,8 @@ error messages, the HTTP API, and the submission to a local fake WES),
 `tests/test_mock_outputs.py` the mock outputs,
 `tests/test_sheets.py` sample sheets (the rows to the file and the
 attachment), `tests/js/form.test.mjs` the logic of the form (controls,
-hidden inputs, tables, values from the controls), and
+hidden inputs, tables, values from the controls),
+`tests/js/outputs.test.mjs` the viewers of the outputs, and
 `tests/js/tabs.test.mjs` and `tests/js/theme.test.mjs` the tabs and the
 colour scheme of the page; see
 [Development](../development.md#javascript-tests-nodejs).
@@ -271,13 +274,17 @@ of a made-up run (`mock-outputs.json`), whose URIs start with
 `https://mock-run.example.org/outputs/`, and the files (`mock-outputs/`):
 
 - `GET /api/outputs`, with the query that picks a workflow, as for
-  `/api/schema`: `{"outputs": {...}, "mock_outputs": {...}}`, the `outputs`
-  of the IO schema and the normalised outputs object, with the URLs of the
-  files on the host. `outputs` is `null` if the schema has none, and
-  `mock_outputs` if the workflow has none.
+  `/api/schema`: `{"schema": {...}, "mock_outputs": {...}}`, the IO schema
+  and the normalised outputs object, with the URLs of the files on the host.
+  The page reads the outputs by this schema, so that both are of the same
+  state after an edit. `mock_outputs` is `null` if the workflow has none.
 - `GET /api/outputs/file?tool=...&version=...&type=...&path=...`: a file, by
   the URL in the object. With `&download=1`, it comes as an attachment
-  (`Content-Disposition`), for outputs that a page offers for download.
+  (`Content-Disposition`), for outputs that a page offers for download. With
+  `&max_bytes=N`, a file of more than `N` bytes gets `413`. With
+  `&max_pixels=N`, so does an image of more than `N` pixels, by the size in
+  its header, and any file that isn't PNG or JPEG by its content; `HEAD`
+  doesn't read the file and ignores this limit.
 
 The host answers `HEAD` as `GET`, without the body, for these and all its
 other paths. The directory is found by the ids in `x-ga4gh-workflow`, and
@@ -296,6 +303,47 @@ outputs](../security.md#rendering-schemas-and-outputs) says:
   is opened on its own or in a frame runs no scripts and loads nothing. The
   headers don't protect a page that reads a file and puts it into its own
   document: it still has to escape text and sandbox HTML.
+
+The Outputs tab shows the outputs of the object in the order of the schema,
+each with its title and description as text. A list of files, or files keyed
+by sample, has one entry per file, with the viewer of `items` or
+`additionalProperties`:
+
+| `x-ga4gh-ui-widget` | What the page shows | Accepted | At most |
+| --- | --- | --- | --- |
+| `table-viewer` | A table with the first record as its header, each cell set as text | `text/csv` (with quotes), `text/tab-separated-values` (without) | 1 MiB; the first 100 rows and 50 columns |
+| `html-viewer` | A frame with an empty `sandbox` attribute, which loads the file from the host with the policy above | `text/html` with that policy | 5 MiB |
+| `custom:image-viewer` | An image | `image/png`, `image/jpeg`; not SVG, which can hold scripts | 5 MiB; 25 million pixels |
+| None, or another | A download link | Any file | |
+
+- **Checks first:** the page checks the content type and the size that the
+  host sends before a viewer gets the file. A file that doesn't pass, or
+  is too large, gets a note and the download link; so does one whose check
+  takes longer than 60 seconds. Frames and images load the file by a URL with
+  `max_bytes`, so the limit also holds if the file has grown since. The host
+  sets the content type by the extension of the file (`.csv`, `.tsv`,
+  `.html`, `.png`, `.jpg`, `.jpeg` or `.txt`); all others are only bytes, for
+  download.
+- **Small files, huge images:** a small file can hold an image that takes
+  gigabytes of memory to show. The URL of an image therefore has
+  `max_pixels`, too: the host reads the size of the image from the bytes that
+  it sends, and refuses those over the limit. It also refuses JPEG files with
+  more than 100 scans, which take minutes to decode. This doesn't cover
+  images inside a report.
+- **Only files on the host:** the page fetches and links a URL only if its
+  scheme is `http` or `https` and it is one of the host's own file URLs, for
+  the picked workflow. Any other value (for example, `javascript:`, or the URL
+  of another server or workflow) is shown as text. The page uses the URLs with
+  its own scheme, so they also work behind a proxy that adds TLS, if it passes
+  on the `Host` header.
+- **Downloads** go through the host as attachments, never as a direct link.
+  Control characters and characters that change the direction of text are
+  replaced in the names of files and samples that the page shows, and in the
+  names of downloads.
+- **A frame with a URL, not `srcdoc`:** a document in `srcdoc` inherits the
+  policy of the page (`default-src 'self'`), which blocks the inline styles
+  and `data:` images of a report. With the file URL, the report has its own,
+  stricter policy, and that of the page stays as it is.
 
 ## Known limits
 
@@ -322,6 +370,23 @@ What the proof of concept leaves out, on purpose:
   state once and doesn't follow the run. The [end-to-end demo](demo.md)
   submits runs to Conquest from the command line (`conquest.py`), with the
   engine parameters that Conquest needs.
+- **Outputs are mock data only:** the Outputs tab never shows the outputs of
+  a run, also not of one sent from the page. For those, a client would get
+  the normalised outputs object from an [output
+  normaliser](../tools/outputs.md), and the files from the storage of the
+  run, through a proxy that does what the host does here.
+- **Simple viewers:** at most 50 outputs, 20 values per output and the
+  limits of the table in [Mock outputs](#mock-outputs), and no way to page
+  through the rest, which the tab says it leaves out; a table can't be sorted
+  or searched; a frame has a fixed height; there is no viewer for text files;
+  directories and values that aren't files show as text, cut at 1000
+  characters; and hints behind `allOf`, `anyOf` or `oneOf` aren't followed
+  (such files are downloads). Links in a report don't work: the frame can't
+  open other sites, and shows an error page of the browser until you reload.
+- **No check of the mock outputs:** neither the host nor the page validates
+  the object against `outputs`, so an edited one that doesn't conform shows
+  without the warning that [the normalised outputs
+  object](../specification/outputs.md#the-normalised-outputs-object) asks for.
 - **No checks of the workflow block of the default schema** (step 2 of
   the guide): only schemas picked in a TRS are checked. The
   engine binding comes from `x-ga4gh-workflow` only: a schema without a
@@ -342,7 +407,7 @@ What the proof of concept leaves out, on purpose:
 - **Tests:** the unit tests cover the host and the logic of the form
   (`form.js`). The rendering in a browser (`io-schema-form.js`, `app.js`) is
   covered by the [end-to-end test](prototype.md#test-it) only for the demo
-  workflow and sample sheets; the rest was checked by hand.
+  workflow, sample sheets and the mock outputs; the rest was checked by hand.
 - **Descriptions** with `"x-ga4gh-description-format": "markdown"` are shown
   as plain text, which the guide allows.
 - **Error messages:** the host looks for the message in every branch of the

@@ -13,6 +13,7 @@ import contextlib
 import http.client
 import json
 import shutil
+import struct
 import urllib.parse
 from collections.abc import Iterator
 from pathlib import Path
@@ -122,7 +123,7 @@ def test_object_has_the_urls_of_the_host() -> None:
         status, _, body = ask(port, API)
         assert status == 200
         answer = json.loads(body)
-        assert answer["outputs"] == SCHEMA["properties"]["outputs"]
+        assert answer["schema"] == SCHEMA
         assert answer["mock_outputs"].keys() == FILES.keys()
         for name, url in answer["mock_outputs"].items():
             origin = f"http://127.0.0.1:{port}"
@@ -159,6 +160,177 @@ def test_files_cannot_run_in_the_origin_of_the_page(path: str, media_type: str) 
             _, headers, body = ask(port, "/", method)
             assert headers["Content-Security-Policy"] == "default-src 'self'"
             assert bool(body) == (method == "GET")
+
+
+@pytest.mark.parametrize(
+    ("name", "media_type"),
+    [
+        ("plot.jpg", "image/jpeg"),
+        ("plot.JPEG", "image/jpeg"),
+        ("counts.tsv", "text/tab-separated-values; charset=utf-8"),
+        # Can hold scripts: only bytes, which no viewer of the page takes
+        ("plot.svg", "application/octet-stream"),
+        ("page.xhtml", "application/octet-stream"),
+        ("no-extension", "application/octet-stream"),
+    ],
+)
+def test_media_types_that_the_viewers_check(name: str, media_type: str) -> None:
+    """Test the media types by which the page picks or refuses a viewer.
+
+    Args:
+        name: The name of a file.
+        media_type: Its media type.
+    """
+    assert mock_outputs.media_type(f"results/{name}") == media_type
+
+
+def test_head_does_not_read_the_file(
+    workflow: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test that HEAD gives the size of a file that is too large to read.
+
+    Args:
+        workflow: A workflow to edit.
+        monkeypatch: Pytest's monkeypatch fixture.
+    """
+    size = 2**40
+    with (workflow / "mock-outputs" / "results" / "plot.png").open("wb") as file:
+        file.truncate(size)  # Sparse: takes no space
+    contents: list[bool] = []
+    load = mock_outputs.load
+
+    def record(*args: Any, **kwargs: Any) -> Any:
+        found = load(*args, **kwargs)
+        contents.append(bool(found and found[1]))
+        return found
+
+    monkeypatch.setattr(mock_outputs, "load", record)
+    path = file_path("results/plot.png")
+    with serve(workflow.parent) as port:
+        status, headers, _ = ask(port, path, "HEAD")
+        assert (status, headers["Content-Length"]) == (200, str(size))
+        # Nor does a request with a limit
+        for method in ("GET", "HEAD"):
+            assert ask(port, f"{path}&max_bytes=10", method)[0] == 413
+    assert contents == [False] * 3
+
+
+def test_limit_of_a_file() -> None:
+    """Test the largest size that a request accepts, and wrong limits."""
+    path = file_path("results/log.txt")
+    content = (WORKFLOW / "mock-outputs" / "results" / "log.txt").read_bytes()
+    with serve(WORKFLOW.parent) as port:
+        assert ask(port, f"{path}&max_bytes={len(content)}")[2] == content
+        status, headers, body = ask(port, f"{path}&max_bytes={len(content) - 1}")
+        assert status == 413
+        assert headers["Content-Type"] == "application/json"
+        assert json.loads(body) == {"msg": "The file is too large"}
+        for wrong in ("x", "-1", "1.5", "%C2%B2", "9" * 20):
+            assert ask(port, f"{path}&max_bytes={wrong}")[0] == 400
+
+
+def png(width: int, height: int) -> bytes:
+    """Build the start of a PNG file.
+
+    Args:
+        width: Its width in pixels.
+        height: Its height in pixels.
+
+    Returns:
+        The signature and the start of the header chunk.
+    """
+    return b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", width, height)
+
+
+def jpeg(width: int, height: int, before: bytes = b"", marker: int = 0xC0) -> bytes:
+    """Build the start of a JPEG file.
+
+    Args:
+        width: Its width in pixels.
+        height: Its height in pixels.
+        before: What comes before the frame header.
+        marker: The second byte of the marker of the frame header.
+
+    Returns:
+        The start of the file, up to the size in the frame header.
+    """
+    frame = struct.pack(">BBHBHH", 0xFF, marker, 17, 8, height, width)
+    return b"\xff\xd8" + before + frame
+
+
+#: A JPEG segment that holds the start of another image, as EXIF data does.
+THUMBNAIL = b"\xff\xe1" + struct.pack(">H", 2 + len(jpeg(1, 1))) + jpeg(1, 1)
+
+
+@pytest.mark.parametrize(
+    ("data", "count"),
+    [
+        (png(640, 480), 640 * 480),
+        (png(2**31 - 1, 2**31 - 1), (2**31 - 1) ** 2),
+        (jpeg(640, 480), 640 * 480),
+        (jpeg(65535, 65535, marker=0xC2), 65535**2),
+        # The size of the image, not that of the thumbnail before it
+        (jpeg(640, 480, THUMBNAIL), 640 * 480),
+        # A table, whose marker is among those of the frame headers
+        (jpeg(640, 480, b"\xff\xc4\x00\x04\x00\x00"), 640 * 480),
+        (jpeg(640, 480, b"\xff\xff"), 640 * 480),
+        # No size, or not where decoders look for it
+        (png(0, 480), None),
+        (jpeg(640, 0), None),
+        (png(640, 480)[:-1], None),
+        (jpeg(640, 480)[:-1], None),
+        (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIDAT" + b"\x00\x00\x00\x01" * 2, None),
+        (b"\xff\xd8", None),
+        (b"\xff\xd8\xff", None),
+        (jpeg(640, 480, b"\x00"), None),
+        (jpeg(640, 480, b"\xff\xda\x00\x02"), None),
+        (jpeg(640, 480, b"\xff\xe1\x00\x00"), None),
+        (jpeg(640, 480, b"\xff\xe1\xff\xff"), None),
+        # As many steps as are read, and one more
+        (jpeg(640, 480, b"\xff" * 999), 640 * 480),
+        (jpeg(640, 480, b"\xff" * 1000), None),
+        (jpeg(640, 480, THUMBNAIL * 1000), None),
+        # As many scans as are decoded, and one more
+        (jpeg(640, 480) + b"\xff\xda" * 100, 640 * 480),
+        (jpeg(640, 480) + b"\xff\xda" * 101, None),
+        # Browsers show these by their content, whatever the media type
+        (b"GIF89a\x01\x00\x01\x00", None),
+        (b"RIFF\x00\x00\x00\x00WEBPVP8X", None),
+        (b"", None),
+    ],
+)
+def test_pixels_of_an_image(data: bytes, count: int | None) -> None:
+    """Test the number of pixels that a decoder would allocate.
+
+    Args:
+        data: The start of a file.
+        count: The number of pixels, or ``None`` if it's unknown.
+    """
+    assert mock_outputs.pixels(data) == count
+
+
+def test_limit_of_the_pixels(workflow: Path) -> None:
+    """Test that a small file with a huge image isn't served to a viewer."""
+    path = file_path("results/plot.png")
+    plot = workflow / "mock-outputs" / "results" / "plot.png"
+    content = plot.read_bytes()
+    count = mock_outputs.pixels(content)
+    assert count is not None
+    with serve(workflow.parent) as port:
+        assert ask(port, f"{path}&max_pixels={count}")[2] == content
+        assert ask(port, f"{path}&max_pixels={count - 1}")[0] == 413
+        for data in (png(50_000, 50_000), b"GIF89a\x01\x00\x01\x00"):
+            plot.write_bytes(data)
+            status, headers, body = ask(port, f"{path}&max_pixels=25000000")
+            assert status == 413
+            assert headers["Content-Type"] == "application/json"
+            assert json.loads(body) == {
+                "msg": "The image has too many pixels, or isn't PNG or JPEG"
+            }
+            # HEAD doesn't read the file; downloads have no limit
+            assert ask(port, f"{path}&max_pixels=1", "HEAD")[0] == 200
+            assert ask(port, f"{path}&download=1")[2] == data
+        assert ask(port, f"{path}&max_pixels=x")[0] == 400
 
 
 def test_only_get_and_head() -> None:
@@ -272,6 +444,14 @@ def test_listed_names_are_encoded(workflow: Path) -> None:
     )
 
 
+def test_download_names_do_not_pose_as_others() -> None:
+    """Test that a name loses characters that change the direction of text."""
+    marks = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+    for mark in marks:
+        name = mock_outputs.attachment(f"results/a{mark}gnp.exe")
+        assert name == "attachment; filename*=UTF-8''a%EF%BF%BDgnp.exe"
+
+
 @pytest.mark.parametrize("linked", ["file", "directory", "files", "object", "workflow"])
 def test_links_are_not_followed(workflow: Path, tmp_path: Path, linked: str) -> None:
     """Test that a link out of the directory of workflows leads nowhere.
@@ -340,7 +520,7 @@ def test_edits_show_without_a_restart(workflow: Path) -> None:
 
 def test_workflows_without_mock_outputs(workflow: Path) -> None:
     """Test a host without the option, and workflows without an object."""
-    nothing = {"outputs": SCHEMA["properties"]["outputs"], "mock_outputs": None}
+    nothing = {"schema": SCHEMA, "mock_outputs": None}
     with serve(None) as port:
         assert json.loads(ask(port, API)[2]) == nothing
         assert ask(port, file_path("results/log.txt"))[0] == 404

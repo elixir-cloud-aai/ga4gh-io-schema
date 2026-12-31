@@ -16,6 +16,7 @@ again on each request, so that edits show without a restart.
 import json
 import os
 import re
+import struct
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -32,7 +33,10 @@ FILES_NAME = "mock-outputs"
 MEDIA_TYPES = {
     ".csv": "text/csv; charset=utf-8",
     ".html": "text/html; charset=utf-8",
+    ".jpeg": "image/jpeg",
+    ".jpg": "image/jpeg",
     ".png": "image/png",
+    ".tsv": "text/tab-separated-values; charset=utf-8",
     ".txt": "text/plain; charset=utf-8",
 }
 OTHER_MEDIA_TYPE = "application/octet-stream"
@@ -43,7 +47,23 @@ FILE_POLICY = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inl
 
 #: Characters that no segment of a listed path can have.
 _FORBIDDEN = re.compile(r"[\x00-\x1f\x7f-\x9f\\/]")
+#: Characters that change the direction of text, so that a name can seem to
+#: have another extension; also in ``outputs.js``.
+_DIRECTION = re.compile("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 _BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
+
+#: The signature of a PNG file and the start of its first chunk, the header.
+_PNG_START = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+#: Markers of JPEG segments: frame headers, which hold the size of the image,
+#: and what can come before them (tables, application data, comments).
+_JPEG_FRAMES = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
+_JPEG_SEGMENTS = frozenset({0xC4, 0xCC, 0xDB, 0xDD, 0xFE, *range(0xE0, 0xF0)})
+#: Segments and fill bytes to read before the frame header: files have a few
+#: dozen at most, and reading millions would keep the host busy.
+_JPEG_MAX_STEPS = 1000
+#: Scans of a JPEG file: progressive ones have about ten. Decoders go over the
+#: whole image for each, so that thousands would keep the browser busy.
+_JPEG_MAX_SCANS = 100
 
 #: What reading mock outputs can raise: files that can't be read or aren't
 #: valid, or JSON nested too deeply.
@@ -65,9 +85,9 @@ def describe(root: Path | None, schema: dict[str, Any], file_url: str) -> Any:
             a query.
 
     Returns:
-        ``outputs`` of the schema, and ``mock_outputs``, the normalised
-        outputs object with URLs that serve the files; each is ``None`` if
-        there is none.
+        The ``schema``, so that the page reads the outputs by the schema they
+        came with, and ``mock_outputs``, the normalised outputs object with
+        URLs that serve the files, or ``None`` if there is none.
 
     Raises:
         OSError, ValueError, RecursionError: If the mock outputs can't be read
@@ -81,15 +101,12 @@ def describe(root: Path | None, schema: dict[str, Any], file_url: str) -> Any:
         outputs = with_urls(
             found[1], lambda path: f"{file_url}?{urlencode({**ids, 'path': path})}"
         )
-    return {
-        "outputs": schema.get("properties", {}).get("outputs"),
-        "mock_outputs": outputs,
-    }
+    return {"schema": schema, "mock_outputs": outputs}
 
 
 def find_file(
     root: Path | None, query: Mapping[str, str]
-) -> tuple[str, bytes, dict[str, str]] | None:
+) -> tuple[str, Path, dict[str, str]] | None:
     """Find the file that a request names, if the mock outputs list it.
 
     Args:
@@ -99,9 +116,9 @@ def find_file(
             attachment, ``download`` with the value ``1``.
 
     Returns:
-        The media type, the content and further headers of the response, or
-        ``None`` if no such file is listed. Files are untrusted: all have
-        :data:`FILE_POLICY`.
+        The media type, the file (see :func:`load`) and further headers of
+        the response, or ``None`` if no such file is listed. Files are
+        untrusted: all have :data:`FILE_POLICY`.
 
     Raises:
         OSError, ValueError, RecursionError: If the mock outputs can't be read
@@ -111,13 +128,112 @@ def find_file(
         return None
     path = query.get("path", "")
     key = (query["tool"], query["version"], query["type"])
-    content = read_file(root, key, path)
-    if content is None:
+    file = locate_file(root, key, path)
+    if file is None:
         return None
     headers = {"Content-Security-Policy": FILE_POLICY}
     if query.get("download") == "1":
         headers["Content-Disposition"] = attachment(path)
-    return media_type(path), content, headers
+    return media_type(path), file, headers
+
+
+def load(
+    file: Path, limit: int | None, *, content: bool = True
+) -> tuple[int, bytes] | None:
+    """Get the size of a file and, only if asked for and allowed, its content.
+
+    Args:
+        file: The file.
+        limit: The largest size to read, in bytes, if there is one.
+        content: Whether to read the content.
+
+    Returns:
+        The size and the content (empty without ``content``), or ``None`` if
+        the file is larger than the limit.
+
+    Raises:
+        OSError: If the file can't be read.
+    """
+    with file.open("rb") as stream:
+        size = os.fstat(stream.fileno()).st_size
+        if limit is not None and size > limit:
+            return None
+        if not content:
+            return size, b""
+        # No more than checked, also if the file grows in the meantime
+        data = stream.read(size)
+        return len(data), data
+
+
+def pixels(data: bytes) -> int | None:
+    """Count the pixels of an image, by its header.
+
+    A decoder allocates memory for all of them, however small the file is.
+
+    Args:
+        data: The content of the file.
+
+    Returns:
+        Width times height; ``None`` if the content isn't PNG or JPEG
+        (browsers show an image by its content, whatever its media type), its
+        size isn't where decoders look for it, or it is a JPEG file with more
+        than :data:`_JPEG_MAX_SCANS` scans.
+    """
+    size: tuple[int, int] | None = None
+    if data.startswith(_PNG_START):
+        size = _unpack(">II", data, len(_PNG_START))
+    elif data.startswith(b"\xff\xd8") and data.count(b"\xff\xda") <= _JPEG_MAX_SCANS:
+        size = _jpeg_size(data)
+    # A height of 0 in a JPEG file means that it follows after the first scan
+    return size[0] * size[1] or None if size else None
+
+
+def _jpeg_size(data: bytes) -> tuple[int, int] | None:
+    """Get the size in the frame header of a JPEG file.
+
+    Args:
+        data: The content of the file.
+
+    Returns:
+        The height and the width, or ``None`` if the segments before the frame
+        header, or the header itself, aren't well-formed.
+    """
+    at = 2
+    for _ in range(_JPEG_MAX_STEPS):
+        segment = _unpack(">BB", data, at)
+        if segment is None or segment[0] != 0xFF:
+            return None
+        marker = segment[1]
+        if marker == 0xFF:  # Fill byte
+            at += 1
+            continue
+        if marker in _JPEG_FRAMES:
+            # After the marker, the length and the precision
+            return _unpack(">HH", data, at + 5)
+        length = _unpack(">BH", data, at + 1)
+        # Without a length: no header, or the image data begins
+        if marker not in _JPEG_SEGMENTS or length is None or length[1] < 2:
+            return None
+        at += 2 + length[1]
+    return None
+
+
+def _unpack(layout: str, data: bytes, at: int) -> tuple[int, int] | None:
+    """Read two numbers.
+
+    Args:
+        layout: The format of the numbers, for :mod:`struct`.
+        data: The bytes.
+        at: Where the numbers start.
+
+    Returns:
+        The numbers, or ``None`` if the data ends before.
+    """
+    try:
+        first, second = struct.unpack_from(layout, data, at)
+    except struct.error:
+        return None
+    return first, second
 
 
 def workflow_key(schema: Any) -> Key | None:
@@ -220,8 +336,8 @@ def with_urls(value: Any, url: Callable[[str], str]) -> Any:
     return value
 
 
-def read_file(root: Path, key: Key, path: str) -> bytes | None:
-    """Read a mock output file of a workflow.
+def locate_file(root: Path, key: Key, path: str) -> Path | None:
+    """Find a mock output file of a workflow.
 
     Args:
         root: The directory whose subdirectories are workflows.
@@ -229,11 +345,11 @@ def read_file(root: Path, key: Key, path: str) -> bytes | None:
         path: The path of the file, relative to ``mock-outputs/``.
 
     Returns:
-        The content; ``None`` if the object of the workflow doesn't list the
-        file, or there is no such file.
+        The file; ``None`` if the object of the workflow doesn't list it, or
+        there is no such file.
 
     Raises:
-        OSError: If the object or the file can't be read.
+        OSError: If the object can't be read.
         ValueError: If the object isn't valid.
     """
     found = load_object(root, key)
@@ -250,7 +366,7 @@ def read_file(root: Path, key: Key, path: str) -> bytes | None:
     if path not in listed:
         return None
     try:
-        return _read(root, directory / FILES_NAME / path)
+        return _regular_file(root, directory / FILES_NAME / path)
     except FileNotFoundError:
         return None
 
@@ -274,9 +390,11 @@ def attachment(path: str) -> str:
         path: The path of the file.
 
     Returns:
-        The value of the header, with the name of the file percent-encoded.
+        The value of the header, with the name of the file percent-encoded and
+        U+FFFD for characters that change the direction of text, as the page
+        shows it.
     """
-    name = quote(path.rsplit("/", 1)[-1], safe="")
+    name = quote(_DIRECTION.sub("\ufffd", path.rsplit("/", 1)[-1]), safe="")
     return f"attachment; filename*=UTF-8''{name}"
 
 
@@ -298,22 +416,38 @@ def _read_json(root: Path, path: Path) -> Any:
 
 
 def _read(root: Path, path: Path) -> bytes:
-    """Read a regular file below a directory, without following links.
+    """Read a regular file below a directory (see :func:`_regular_file`).
+
+    Args:
+        root: The directory.
+        path: The file.
+
+    Returns:
+        The content.
+
+    Raises:
+        OSError: If the file can't be read.
+    """
+    return _regular_file(root, path).read_bytes()
+
+
+def _regular_file(root: Path, path: Path) -> Path:
+    """Find a regular file below a directory, without following links.
 
     Args:
         root: The directory, which may be behind a link itself.
         path: The file, a path that starts with ``root``.
 
     Returns:
-        The content.
+        The file, with the links to ``root`` resolved.
 
     Raises:
         FileNotFoundError: If there is no such regular file, or a link leads
             to it: files outside the directory are never read.
-        OSError: If the file can't be read.
+        OSError: If the file can't be looked up.
     """
     real = root.resolve() / path.relative_to(root)
     # Not Path.resolve(), which fails for a link to itself before Python 3.13
     if os.path.realpath(real) != str(real) or not real.is_file():
         raise FileNotFoundError(f"No such file: {path}")
-    return real.read_bytes()
+    return real

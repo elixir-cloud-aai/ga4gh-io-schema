@@ -262,11 +262,6 @@ h3 {
   color: var(--fg);
 }
 
-.placeholder {
-  color: var(--muted-fg);
-  margin: 0;
-}
-
 /* Inside the tab, so that the scrolling tab list doesn't clip it */
 .tabs .tab:focus-visible {
   outline-offset: -3px;
@@ -280,7 +275,8 @@ main {
   padding: 1.25rem 1rem 3rem;
 }
 
-.poc {
+.poc,
+.mock {
   background: var(--warning-bg);
   border-left: 4px solid var(--warning);
   border-radius: 0 var(--radius) var(--radius) 0;
@@ -676,6 +672,107 @@ pre {
 
 .run:empty {
   margin: 0;
+}
+
+/* The Outputs tab (prototype/host/outputs-view.js) */
+
+#panel-outputs h1 {
+  margin-bottom: 1rem;
+}
+
+.output {
+  margin: 0 0 1.25rem;
+}
+
+.output :is(h2, h3) {
+  overflow-wrap: anywhere;
+}
+
+.output h3 {
+  margin-top: 1.25rem;
+}
+
+.output .description {
+  margin: 0 0 0.75rem;
+  max-width: 65ch;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.output .value {
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+  margin: 0.5rem 0;
+  overflow-wrap: anywhere;
+}
+
+.note {
+  color: var(--muted-fg);
+  font-size: 0.9375rem;
+  margin: 0.5rem 0;
+  overflow-wrap: anywhere;
+}
+
+.download {
+  color: var(--primary);
+  display: inline-block;
+  font-weight: 600;
+  margin-top: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.download:hover {
+  color: var(--primary-hover);
+}
+
+/* Reports and plots are made for white paper, in dark mode too: without a
+   background of their own, dark text would be lost on the dark card */
+.output :is(iframe, img) {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 2px);
+  color-scheme: light;
+  display: block;
+  max-width: 100%;
+}
+
+.output iframe {
+  height: 28rem;
+  width: 100%;
+}
+
+/* A long table scrolls on its own, under its header */
+.output .scroller {
+  width: fit-content;
+  max-width: 100%;
+  max-height: 24rem;
+  overflow: auto;
+}
+
+.output table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.output :is(th, td) {
+  border-bottom: 1px solid var(--border);
+  max-width: 24rem;
+  min-width: 5rem;
+  overflow-wrap: anywhere;
+  padding: 0.375rem 0.75rem;
+  text-align: left;
+  vertical-align: top;
+  white-space: pre-wrap;
+}
+
+.output th {
+  background: var(--code-bg);
+  position: sticky;
+  top: 0;
+}
+
+.output tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 /* Narrow screens scroll the request, which keeps its indentation */

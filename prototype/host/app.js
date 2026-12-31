@@ -6,9 +6,11 @@
 // `type` of the page), renders the form, sends the values to the host and
 // shows the WES run request or the errors; with a WES configured, it can also
 // submit the run. A proof of concept (see docs/adoption/form.md). The page
-// has two tabs, Inputs (all of the above) and Outputs (tabs.js).
+// has two tabs (tabs.js), Inputs (all of the above) and Outputs, with the
+// mock outputs of the picked workflow (outputs-view.js).
 
 import "./io-schema-form.js";
+import { showOutputs } from "./outputs-view.js";
 import { setUpTabs } from "./tabs.js";
 
 // Before anything is fetched, so that a link to a tab opens it at once
@@ -21,6 +23,7 @@ const submit = document.querySelector("#submit-run");
 const run = document.querySelector("#run");
 const status = document.querySelector("#wes");
 const picker = document.querySelector("#workflow");
+const outputs = document.querySelector("#outputs");
 // The picked workflow, passed on to the host with every request
 const pick = location.search;
 let values = null;
@@ -34,6 +37,7 @@ try {
   );
 } catch (error) {
   status.textContent = `The host failed: ${error}`;
+  outputs.textContent = "There are no outputs to show: the host failed.";
   throw error;
 }
 // `wes_token` says only whether the host sends a token: the page never sees it
@@ -70,12 +74,20 @@ if (schema.errors) {
     .map((error) => error.message)
     .join("\n");
   form.hidden = true;
+  outputs.textContent = "There are no outputs to show: no workflow is picked, or it can't be loaded.";
 } else {
   document.querySelector("#title").textContent = schema.title ?? "IO schema";
   document.querySelector("#description").textContent = schema.description ?? "";
   form.schema = schema;
   // The form's controls are focusable: no extra stop on the panel
   document.querySelector("#panel-inputs").removeAttribute("tabindex");
+  // Not awaited: the form works while the outputs load
+  showOutputs(outputs, pick).then(() => {
+    // The same for the other panel, if it has anything to focus
+    if (outputs.querySelector("a, iframe, [tabindex]")) {
+      document.querySelector("#panel-outputs").removeAttribute("tabindex");
+    }
+  });
 }
 
 // Largest request body that the host reads, in bytes (`MAX_BODY` of

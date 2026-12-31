@@ -42,7 +42,8 @@ SPDX-License-Identifier: Apache-2.0
       </div>
       <!-- Focusable as long as it has no form (no pick, an error, the host
            failed), with nothing else to focus (ARIA tab pattern); app.js
-           takes it out of the tab order once the form is rendered -->
+           takes it out of the tab order once the form is rendered, and the
+           Outputs panel once it shows a file -->
       <div class="tabpanel" role="tabpanel" id="panel-inputs" aria-labelledby="tab-inputs"
            tabindex="0">
         <div class="panels">
@@ -62,12 +63,13 @@ SPDX-License-Identifier: Apache-2.0
       </div>
       <div class="tabpanel" role="tabpanel" id="panel-outputs" aria-labelledby="tab-outputs"
            tabindex="0" hidden>
-        <section class="card" aria-label="Workflow outputs">
-          <p class="placeholder">
-            The outputs on this tab will be mock data that stand in for a
-            run, not the outputs of a run sent from this page.
-          </p>
-        </section>
+        <p class="mock">
+          Mock data: these outputs stand in for those of a run. They aren't
+          the outputs of a run sent from this page, and don't depend on what
+          you enter in the form.
+        </p>
+        <h1>Outputs</h1>
+        <div id="outputs">Loading…</div>
       </div>
     </main>
   </body>

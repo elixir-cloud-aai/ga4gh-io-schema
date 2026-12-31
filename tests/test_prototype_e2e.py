@@ -31,6 +31,7 @@ restores it.
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -77,6 +78,8 @@ RUN_REQUEST = {
     "workflow_type_version": "1.1",
     "workflow_url": WORKFLOW_URL,
 }
+#: What the URIs of the mock outputs start with.
+MOCK_RUN = "https://mock-run.example.org/outputs/"
 #: The schema's message for a wrong mapping quality.
 MAPQ_MESSAGE = "The minimum mapping quality is a whole number from 0 to 60"
 
@@ -419,7 +422,7 @@ def test_mock_outputs_come_from_the_checkout() -> None:
     schema = SEEDED[directory]
     status, body = call(f"/api/outputs{pick(schema)}")
     assert status == 200
-    assert body["outputs"] == schema["properties"]["outputs"]
+    assert body["schema"] == schema
     files = body["mock_outputs"]
     assert files.keys() == {"report", "summary", "plot", "log"}
     # Same origin as the page
@@ -433,6 +436,173 @@ def test_mock_outputs_come_from_the_checkout() -> None:
         assert call(summary) == (200, "word,count\nedited,1\n")
     finally:
         path.write_bytes(original)
+
+
+#: The seeded workflow with mock outputs.
+REPORT = WORKFLOWS / "report-snakemake"
+#: A script in markup, which renames the page if it runs.
+ATTACK = "<img src=x onerror=\"top.document.title='pwned'\">"
+#: A report that tries to run scripts, to leave its frame and to load files.
+HOSTILE_REPORT = f"""<!doctype html>
+<meta http-equiv="refresh" content="0; url=https://evil.example/refresh">
+<link rel="stylesheet" href="https://evil.example/style.css">
+<style>h1 {{ color: rgb(1, 2, 3); background: url(https://evil.example/bg) }}</style>
+<h1>Hostile</h1>
+<script>top.document.title = "pwned"; top.location = "https://evil.example/"</script>
+{ATTACK}
+<img src="https://evil.example/pixel">
+<iframe src="https://evil.example/frame"></iframe>
+<a id="top" target="_top" href="https://evil.example/top">Out of the frame</a>
+<form action="https://evil.example/form"><button>Send</button></form>
+"""
+
+
+def test_outputs_show_by_their_hints_in_the_browser() -> None:
+    """Test the Outputs tab: a report, a table, a plot and a download."""
+    sync_api = _sync_api()
+    channel = os.environ.get("PROTOTYPE_BROWSER_CHANNEL")
+    with sync_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel=channel)
+        try:
+            page = browser.new_page(viewport={"width": 360, "height": 640})
+            errors: list[str] = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(f"{HOST}/{pick(SEEDED[REPORT])}#outputs")
+            outputs = page.locator("#outputs")
+            table = outputs.get_by_role("table", name="Word counts (CSV)")
+            table.wait_for()
+            assert outputs.locator("h2").all_text_contents() == [
+                "Report (HTML)",
+                "Word counts (CSV)",
+                "Plot (PNG)",
+                "Log (text)",
+            ]
+            # Cells are text, markup included
+            assert table.get_by_role("columnheader").all_text_contents() == [
+                "word",
+                "count",
+            ]
+            assert table.get_by_text("<b>markup</b>", exact=True).is_visible()
+            assert table.locator("b, script").count() == 0
+            # The report has its styles and its plot, but no scripts
+            assert outputs.locator("iframe").get_attribute("sandbox") == ""
+            report = page.frame_locator("#outputs iframe")
+            assert report.get_by_text("No script ran in this report.").is_visible()
+            loaded = "e => e.decode().then(() => e.naturalWidth)"
+            assert report.locator("img").evaluate(loaded) == 320
+            border = "e => getComputedStyle(e).borderTopWidth"
+            assert report.locator("body").evaluate(border) == "8px"
+            # The plot is an image of the host
+            plot = outputs.get_by_role("img", name="Plot (PNG)")
+            assert plot.evaluate(loaded) == 320
+            # Each file is offered for download, the log only so
+            links = outputs.get_by_role("link")
+            assert links.all_text_contents() == [
+                "Download report.html",
+                "Download summary.csv",
+                "Download plot.png",
+                "Download log.txt",
+            ]
+            with page.expect_download() as download:
+                links.last.click()
+            assert download.value.suggested_filename == "log.txt"
+            # The keys reach the table and scroll it; no stop on the panel
+            assert page.locator("#panel-outputs").get_attribute("tabindex") is None
+            region = outputs.get_by_role("region", name="Word counts (CSV)")
+            region.focus()
+            page.keyboard.press("End")
+            page.wait_for_timeout(500)
+            assert region.evaluate("e => e.scrollTop") > 0
+            assert page.evaluate("document.documentElement.scrollWidth") <= 360
+            # A workflow without mock outputs says so
+            page.goto(f"{HOST}/{PICK}#outputs")
+            outputs.get_by_text("This workflow has no mock outputs.").wait_for()
+            page.goto(f"{HOST}/#outputs")
+            outputs.get_by_text("no workflow is picked").wait_for()
+            assert errors == []
+        finally:
+            browser.close()
+
+
+def test_hostile_outputs_stay_inert_in_the_browser() -> None:
+    """Test a hostile table, report, image, file name and URLs.
+
+    The test edits files of the checkout and restores them, as
+    :func:`test_edited_schema_shows_without_a_restart` does.
+    """
+    sync_api = _sync_api()
+    channel = os.environ.get("PROTOTYPE_BROWSER_CHANNEL")
+    results = REPORT / "mock-outputs" / "results"
+    listed = REPORT / "mock-outputs.json"
+    # A name with markup, which seems to end in `.png` where U+202E works
+    named = results / "<img src=x onerror=alert(1)>\u202egnp.svg"
+    originals = {p: p.read_bytes() for p in (listed, *results.iterdir())}
+    failed: dict[str, str | None] = {}
+    finished: list[str] = []
+    dialogs: list[str] = []
+
+    def dismiss(dialog: Any) -> None:
+        dialogs.append(dialog.message)
+        dialog.dismiss()
+
+    outputs_object = {
+        "report": f"{MOCK_RUN}results/report.html",
+        "summary": f"{MOCK_RUN}results/summary.csv",
+        "plot": f"{MOCK_RUN}results/{urllib.parse.quote(named.name)}",
+        "log": "javascript:top.document.title='pwned'",
+    }
+    try:
+        listed.write_text(json.dumps(outputs_object), "utf-8")
+        (results / "report.html").write_text(HOSTILE_REPORT, "utf-8")
+        cell = ATTACK.replace('"', '""')
+        (results / "summary.csv").write_text(f'"{cell}",b\n"{cell}",1\n', "utf-8")
+        named.write_text("<svg xmlns='http://www.w3.org/2000/svg'/>", "utf-8")
+        with sync_api.sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel=channel)
+            try:
+                page = browser.new_page()
+                page.on("requestfailed", lambda r: failed.update({r.url: r.failure}))
+                page.on("requestfinished", lambda r: finished.append(r.url))
+                page.on("dialog", dismiss)
+                page.goto(f"{HOST}/{pick(SEEDED[REPORT])}#outputs")
+                outputs = page.locator("#outputs")
+                report = page.frame_locator("#outputs iframe")
+                heading = report.get_by_role("heading", name="Hostile")
+                heading.wait_for()
+                # Its own styles apply
+                colour = "e => getComputedStyle(e).color"
+                assert heading.evaluate(colour) == "rgb(1, 2, 3)"
+                # Neither a link out of the frame nor a form works
+                report.locator("#top").click()
+                report.get_by_role("button", name="Send").click()
+                # Markup in the header and the cells is text
+                assert outputs.locator("th").first.text_content() == ATTACK
+                assert outputs.locator("td").first.text_content() == ATTACK
+                # An SVG file isn't shown; its name is text and shows its end
+                note = "A file of type application/octet-stream can't be shown here."
+                assert outputs.get_by_text(note).is_visible()
+                name = "Download <img src=x onerror=alert(1)>\ufffdgnp.svg"
+                assert outputs.get_by_role("link", name=name, exact=True).is_visible()
+                assert outputs.locator("img").count() == 0
+                # The URL off the allow-list is text, not a link
+                assert outputs.get_by_text(outputs_object["log"]).is_visible()
+                assert outputs.get_by_role("link").count() == 3
+                page.wait_for_timeout(500)
+                assert page.title() != "pwned"
+                assert page.url.startswith(f"{HOST}/")
+            finally:
+                browser.close()
+    finally:
+        named.unlink(missing_ok=True)
+        for path, content in originals.items():
+            path.write_bytes(content)
+    assert dialogs == []
+    # Nothing was loaded from elsewhere: the policy of the report stopped each
+    # attempt, not the lack of a network
+    assert [url for url in finished if not url.startswith(f"{HOST}/")] == []
+    evil = {url: why for url, why in failed.items() if "evil.example" in url}
+    assert evil.keys() >= {f"https://evil.example/{n}" for n in ("style.css", "pixel")}
+    assert set(evil.values()) == {"csp"}
 
 
 #: The seeded workflow with a sample sheet.

@@ -550,6 +550,8 @@ def test_host_serves_the_form(host: str) -> None:
         "/app.js",
         "/form.js",
         "/io-schema-form.js",
+        "/outputs.js",
+        "/outputs-view.js",
         "/tabs.js",
         "/theme.js",
         "/form.css",
@@ -575,6 +577,8 @@ CONTRAST_PAIRS = [
     ("primary", "card", 4.5),
     # The buttons of a sample sheet while hovered
     ("primary-hover", "code-bg", 4.5),
+    # The download links of the outputs while hovered
+    ("primary-hover", "card", 4.5),
     ("primary-fg", "primary", 4.5),
     ("primary-fg", "primary-hover", 4.5),
     ("error", "card", 4.5),
