@@ -740,6 +740,7 @@ def test_prototype_passes_the_wes_token_but_make_demo_clears_it() -> None:
     assert host["environment"] == {
         "WES_TOKEN": "${WES_TOKEN:-}",
         "WES_TOKEN_FILE": "${WES_TOKEN_FILE:-}",
+        "WES_PROFILE": "${WES_PROFILE:-}",
     }
     assert "WES_TOKEN" not in host["command"]
     local_only = re.search(r"^LOCAL_ONLY = (.*)$", makefile, re.M)
@@ -750,6 +751,7 @@ def test_prototype_passes_the_wes_token_but_make_demo_clears_it() -> None:
         "WES_URL=",
         "WES_TOKEN=",
         "WES_TOKEN_FILE=",
+        "WES_PROFILE=",
     }
 
 
