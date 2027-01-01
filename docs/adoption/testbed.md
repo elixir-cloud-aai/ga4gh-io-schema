@@ -53,12 +53,12 @@ profile.
     It prints the URL of the page when the stack is up. Without `make`:
 
     ```bash
-    TRS_URL= WES_URL= docker compose -f prototype/compose.yaml up --detach --build --wait
+    TRS_URL= WES_URL= WES_PROFILE= WES_TOKEN= WES_TOKEN_FILE= docker compose -f prototype/compose.yaml up --detach --build --wait
     ```
 
-    The empty `TRS_URL` and `WES_URL` make sure that values of your shell
-    or of a `prototype/.env` file don't point the stack at another TRS or
-    WES (see [Point it at a real
+    The empty variables make sure that values of your shell or of a
+    `prototype/.env` file don't point the stack at another TRS or WES,
+    change the run requests or pass a token to the host (see [Point it at a real
     TRS or WES](prototype.md#point-it-at-a-real-trs-or-wes)); `make demo`
     does the same. `make demo` also runs the TRS stub and the host as your
     user, so that they can read `examples/` even if only you can read the checkout

@@ -76,8 +76,9 @@ the samtools image is `quay.io/biocontainers/samtools:1.24--h9dcdb79_1`.
   `custom.io_schema.validation`, TRS-Filer also checks the schema when it's
   registered.
 - **Conquest** with WDL 1.1, able to fetch from `github.com`, the test data
-  over `https`, and the samtools image. If it checks tokens, the token is in
-  the environment variable `WES_TOKEN` (sent over `https` only).
+  over `https`, and the samtools image. If it checks tokens (see [Known
+  limits](#known-limits)), the token is in the environment variable
+  `WES_TOKEN` (sent over `https` only).
 - **For the portal part:** a portal that renders forms from IO schemas, finds
   TRS-Filer and Conquest (e.g., in a service registry), and builds run
   requests with Conquest's engine parameters, such as Krini with the form of
@@ -340,14 +341,22 @@ commit: `git fetch --unshallow` first.
   index doesn't lie next to the reads, and a pattern would be wrong.
 - **Conquest runs from GitHub only:** it needs the repository URL, a full
   commit SHA and the main workflow path, not a TRS URL; clients add them
-  (here, `conquest.py`). The URL of the primary descriptor in TRS is pinned to
-  the same commit, but nothing checks that the two match, besides the checksum
-  in the schema.
+  (here, `conquest.py`, or the host of the form, see [Run requests for
+  Conquest](form.md#run-requests-for-conquest)). The URL of the primary
+  descriptor in TRS is pinned to the same commit, but nothing checks that
+  the two match, besides the checksum in the schema.
 - **Outputs on Conquest** are `s3://` URIs in its bucket; browsers can't
   download them without a gateway or presigned URLs. Conquest reports outputs
   by name for WDL only.
-- **Authentication:** Conquest doesn't check tokens yet; a public deployment
-  lets anyone start runs. Use a deployment that isn't public.
+- **Authentication:** whether Conquest checks tokens depends on the
+  deployment. The [original](https://github.com/anuragxxd/conquest) doesn't,
+  so anyone who reaches such a deployment can start runs: use one that isn't
+  public. The [fork of ELIXIR
+  On-Cloud](https://github.com/elixir-cloud-aai/conquest#authentication) can
+  require an access token of an identity provider that its operator chooses,
+  and can limit who starts runs. Both `conquest.py` and the host of the form
+  send the token of `WES_TOKEN`; tokens expire, so you may need a new one for
+  each session.
 - **Cross-origin requests:** a portal in a browser needs CORS on TRS-Filer and
   Conquest.
 - **Not verified end to end:** the scripts are tested against a mock server
