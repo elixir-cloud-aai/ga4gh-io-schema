@@ -359,8 +359,10 @@ commit: `git fetch --unshallow` first.
   each session.
 - **Cross-origin requests:** a portal in a browser needs CORS on TRS-Filer and
   Conquest.
-- **Not verified end to end:** the scripts are tested against a mock server
-  only, and `expected/run-log.json` is written from Conquest's source code,
+- **Not verified end to end:** the scripts have run against a local TRS-Filer,
+  and `conquest.py wait` against a local WES that isn't Conquest (see [What was
+  tested](prototype.md#what-was-tested)); what they send to Conquest is tested
+  against a mock server only, and `expected/run-log.json` is written from Conquest's source code,
   not recorded from a run; the workflow itself has run with miniwdl locally.
   The [demo run](prototype-evaluation.md#demo-run), the reference run of
   0.3.0, was the [testbed](testbed.md), not this flow.

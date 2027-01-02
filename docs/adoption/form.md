@@ -211,7 +211,8 @@ lists for the primary descriptor. The same goes for workflows of other types, su
 the host's error messages, which name these URLs, reach the browser. It
 refuses URLs with user information (`user:password@`), and URLs with a
 query or a fragment (`?…`, `#…`), which a base URL has no use for and which
-could hold a token; the error doesn't repeat the URL.
+could hold a token; the error doesn't repeat the URL. The path isn't checked:
+don't use a URL with a secret in its path, which the host would show.
 
 The host validates the schema against the profile when it starts, and
 exits with status 1 if the schema can't be read or doesn't comply. It

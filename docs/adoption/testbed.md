@@ -270,6 +270,9 @@ files of the checkout while the stack runs, as in [Play
 around](#play-around). To run it locally, see [Test
 it](prototype.md#test-it).
 
-A demo of the profile with deployed services, e.g., the components of a
-platform, is out of scope here; the [end-to-end demo](demo.md) is a guide
+To go on from the testbed to a real run, start the same page with a TRS and a
+WES of your own (`make demo-remote`): see [Run it against a real TRS and
+WES](prototype.md#run-it-against-a-real-trs-and-wes). A demo of the profile
+with deployed services, for example, the components of a platform, is out of
+scope here; the [end-to-end demo](demo.md) is a guide
 for adopters, not part of the testbed.

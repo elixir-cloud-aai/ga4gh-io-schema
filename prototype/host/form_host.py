@@ -1762,11 +1762,17 @@ def _http_url(value: str) -> str:
         argparse.ArgumentTypeError: If it isn't an ``http(s)`` URL, or has
             user information (e.g., a password), a query or a fragment
             (which may hold a token), which the host's error messages would
-            show in the browser.
+            show in the browser. No message repeats the value.
     """
-    parts = urllib.parse.urlsplit(value)
-    if "@" in parts.netloc:
-        # Not repeated: it may hold a password
+    try:
+        parts = urllib.parse.urlsplit(value)
+        _ = parts.port  # raises a ValueError if it isn't a port number
+    except ValueError:
+        # argparse would show the value with a ValueError
+        raise argparse.ArgumentTypeError("not an http(s) URL") from None
+    if "@" in value:
+        # Not repeated: it may hold a password. Anywhere in the value, as a
+        # password with a slash in it ends the host part early
         raise argparse.ArgumentTypeError(
             "URLs with user information (user@ or user:password@) aren't accepted"
         )
@@ -1777,8 +1783,17 @@ def _http_url(value: str) -> str:
         raise argparse.ArgumentTypeError(
             "base URLs with a query or a fragment (?… or #…) aren't accepted"
         )
-    if parts.scheme not in ("http", "https") or not parts.netloc:
-        raise argparse.ArgumentTypeError(f"not an http(s) URL: {value}")
+    if (
+        parts.scheme not in ("http", "https")
+        or not re.fullmatch(r"[\w.:-]+", parts.hostname or "")
+        # Also control characters, which a terminal would act on
+        or " " in value
+        or not value.isprintable()
+    ):
+        # Not repeated either: it may be a token pasted by mistake
+        raise argparse.ArgumentTypeError(
+            "not an http(s) URL (http://... or https://...)"
+        )
     return value
 
 

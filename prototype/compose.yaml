@@ -29,6 +29,7 @@
 #   never to the TRS or the page. Without either, the host sends no
 #   credentials. A token in the environment expires: renew it by hand and
 #   restart. `make demo` clears all WES_* variables and TRS_URL.
+#   `make demo-remote` passes them on, and needs TRS_URL and WES_URL.
 # - DEMO_UID, DEMO_GID: user and group that the stub and the host run as
 #   (default: the image's unprivileged user, 65534; `make demo` sets the user
 #   running it), so that they can read examples/ of a checkout that isn't readable by
@@ -80,11 +81,15 @@ services:
 
   host:
     <<: *image
-    command: >-
-      python prototype/host/form_host.py --host 0.0.0.0
-      --trs-url ${TRS_URL:-http://trs-stub:8080/ga4gh/trs/v2}
-      --wes-url=${WES_URL:-}
-      --mock-outputs-dir examples/workflows
+    command:
+      - python
+      - prototype/host/form_host.py
+      - --host
+      - 0.0.0.0
+      - --trs-url=${TRS_URL:-http://trs-stub:8080/ga4gh/trs/v2}
+      - --wes-url=${WES_URL:-}
+      - --mock-outputs-dir
+      - examples/workflows
     # As the stub: reads the mock outputs of the seeded workflows from the
     # checkout, on every request
     user: "${DEMO_UID:-65534}:${DEMO_GID:-65534}"
