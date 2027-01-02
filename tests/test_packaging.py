@@ -743,7 +743,10 @@ def test_prototype_passes_the_wes_token_but_make_demo_clears_it() -> None:
         "WES_TOKEN_FILE": "${WES_TOKEN_FILE:-}",
         "WES_PROFILE": "${WES_PROFILE:-}",
     }
-    assert "WES_TOKEN" not in host["command"]
+    # A list: a space in a URL doesn't make another argument, which the host
+    # would repeat in its error message
+    assert isinstance(host["command"], list)
+    assert "WES_TOKEN" not in " ".join(host["command"])
     local_only = re.search(r"^LOCAL_ONLY = (.*)$", makefile, re.M)
     assert local_only is not None
     assert set(local_only.group(1).split()) == {

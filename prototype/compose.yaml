@@ -81,11 +81,15 @@ services:
 
   host:
     <<: *image
-    command: >-
-      python prototype/host/form_host.py --host 0.0.0.0
-      --trs-url ${TRS_URL:-http://trs-stub:8080/ga4gh/trs/v2}
-      --wes-url=${WES_URL:-}
-      --mock-outputs-dir examples/workflows
+    command:
+      - python
+      - prototype/host/form_host.py
+      - --host
+      - 0.0.0.0
+      - --trs-url=${TRS_URL:-http://trs-stub:8080/ga4gh/trs/v2}
+      - --wes-url=${WES_URL:-}
+      - --mock-outputs-dir
+      - examples/workflows
     # As the stub: reads the mock outputs of the seeded workflows from the
     # checkout, on every request
     user: "${DEMO_UID:-65534}:${DEMO_GID:-65534}"

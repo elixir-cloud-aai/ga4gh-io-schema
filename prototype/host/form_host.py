@@ -1766,11 +1766,13 @@ def _http_url(value: str) -> str:
     """
     try:
         parts = urllib.parse.urlsplit(value)
+        _ = parts.port  # raises a ValueError if it isn't a port number
     except ValueError:
         # argparse would show the value with a ValueError
         raise argparse.ArgumentTypeError("not an http(s) URL") from None
-    if "@" in parts.netloc:
-        # Not repeated: it may hold a password
+    if "@" in value:
+        # Not repeated: it may hold a password. Anywhere in the value, as a
+        # password with a slash in it ends the host part early
         raise argparse.ArgumentTypeError(
             "URLs with user information (user@ or user:password@) aren't accepted"
         )
@@ -1781,8 +1783,12 @@ def _http_url(value: str) -> str:
         raise argparse.ArgumentTypeError(
             "base URLs with a query or a fragment (?… or #…) aren't accepted"
         )
-    if parts.scheme not in ("http", "https") or not parts.netloc:
-        # Not repeated either: without a scheme, user information isn't found
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.netloc
+        or any(char.isspace() for char in value)
+    ):
+        # Not repeated either: it may be a token pasted by mistake
         raise argparse.ArgumentTypeError(
             "not an http(s) URL (http://... or https://...)"
         )

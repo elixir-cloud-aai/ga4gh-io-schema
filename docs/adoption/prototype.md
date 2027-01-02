@@ -442,10 +442,24 @@ doesn't set, and may need `DEMO_UID` and `DEMO_GID` (see
 [Testbed](testbed.md#run-it)).
 
 For a token in a file (`WES_TOKEN_FILE`, a path inside the `host` container),
-write an override file that mounts it, and name both files, because
-`make demo-remote` doesn't look for override files:
+write an override file that mounts it, for example, `my-override.yaml` in the
+root of the checkout. The path of the file on your machine is absolute, and the
+user who runs `make` must be able to read it:
+
+```yaml
+services:
+  host:
+    volumes:
+      - type: bind
+        source: /absolute/path/to/wes-token
+        target: /run/wes-token
+        read_only: true
+```
+
+Name both files, because `make demo-remote` doesn't look for override files:
 
 ```bash
+export WES_TOKEN_FILE=/run/wes-token
 make demo-remote COMPOSE="docker compose -f prototype/compose.yaml -f my-override.yaml"
 ```
 
@@ -546,7 +560,7 @@ keeps them.
 Once the tool is gone, drop the settings and the log:
 
 ```bash
-unset TRS_URL WES_URL TRS_TOKEN WES_TOKEN WES_PROFILE
+unset TRS_URL WES_URL TRS_TOKEN WES_TOKEN WES_TOKEN_FILE WES_PROFILE
 rm -f run-log.json
 ```
 
@@ -566,8 +580,10 @@ On one machine, with services started for the test, in January 2027:
   nothing to run the tasks with, so the run failed there, as expected.
 - The Conquest profile: the run request built from the entry in TRS-Filer, not
   sent.
+- A deployed TRS-Filer, for reading only, with `make demo-remote`: the list of
+  workflows, the IO schema and the run request of version `1.0.0` of the demo.
 
-Not tested: deployed services, access tokens with a real service (only with mock
+Not tested: runs on deployed services, access tokens with a real service (only with mock
 servers, in the tests), and a real Conquest instance.
 
 ## What it doesn't do
