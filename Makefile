@@ -22,6 +22,11 @@ DEMO_GID ?= $(if $(filter 0,$(MAKE_UID)),$(or $(SUDO_GID),0),$(MAKE_GID))
 PYTHON ?= python3
 export DEMO_PORT DEMO_TRS_PORT DEMO_UID DEMO_GID
 
+# Arguments show up in process lists and in the shell history
+ifeq ($(origin WES_TOKEN),command line)
+$(error Don't give the token as an argument of make: export WES_TOKEN instead)
+endif
+
 .PHONY: help demo demo-remote demo-start demo-logs demo-down demo-clean demo-checksums
 
 help:

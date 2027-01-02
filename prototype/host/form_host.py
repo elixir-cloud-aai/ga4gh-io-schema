@@ -1785,8 +1785,10 @@ def _http_url(value: str) -> str:
         )
     if (
         parts.scheme not in ("http", "https")
-        or not parts.netloc
-        or any(char.isspace() for char in value)
+        or not re.fullmatch(r"[\w.:-]+", parts.hostname or "")
+        # Also control characters, which a terminal would act on
+        or " " in value
+        or not value.isprintable()
     ):
         # Not repeated either: it may be a token pasted by mistake
         raise argparse.ArgumentTypeError(

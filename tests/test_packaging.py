@@ -903,6 +903,23 @@ def test_make_demo_remote_shows_why_the_host_does_not_start(tmp_path: Path) -> N
     assert "s3cret" not in result.stdout + result.stderr
 
 
+@pytest.mark.skipif(shutil.which("make") is None, reason="needs make")
+def test_make_refuses_a_token_as_an_argument(tmp_path: Path) -> None:
+    """Test that a token on the command line of ``make`` starts nothing.
+
+    Args:
+        tmp_path: Pytest fixture providing a temporary directory.
+    """
+    command = ["make", "demo-remote", "WES_TOKEN=s3cret"]
+
+    result, log = _demo_remote(tmp_path, command, **REMOTE)
+
+    assert result.returncode != 0
+    assert "export WES_TOKEN" in result.stderr
+    assert "s3cret" not in result.stdout + result.stderr
+    assert log == ""
+
+
 def test_documented_command_needs_a_trs_and_a_wes(tmp_path: Path) -> None:
     """Test the command for users without ``make``, as the docs have it.
 

@@ -387,9 +387,22 @@ with all its versions.
 curl -sS "$TRS_URL/tools/ga4gh-io-schema-demo"
 ```
 
-Expected: an error with the status `404`. If it's there, use it as it is if it
-has the version `1.1.0`, or add `--add-version` to the next command to keep its
-other versions (see [Versions of the demo](demo.md#versions-of-the-demo)).
+Expected: an error with the status `404`. If it's there, add `--add-version` to
+the next command to keep its other versions (see [Versions of the
+demo](demo.md#versions-of-the-demo)). If it has the version `1.1.0` already,
+compare it with your checkout, and skip the registration if nothing differs:
+
+```bash
+curl -sS "$TRS_URL/tools/ga4gh-io-schema-demo/versions/1.1.0/PLAIN_WDL/descriptor/demo.wdl" |
+  diff - examples/demo/demo.wdl && echo "same workflow"
+curl -sS "$TRS_URL/tools/ga4gh-io-schema-demo/versions/1.1.0/PLAIN_WDL/descriptor/ga4gh-io.schema.json" |
+  diff - examples/demo/ga4gh-io.schema.json && echo "same schema"
+```
+
+On a TRS that others use for this demo, too, register it under an id of your own,
+so that nobody replaces or deletes the entry of another: set `trs_tool_id` in
+`examples/demo/schema.overlay.json`, run `python examples/demo/build_schema.py`
+(after `pip install -e ".[wdl]"`), and use this id in the commands below.
 
 ```bash
 python examples/demo/register.py --trs-url "$TRS_URL" --revision "$(git rev-parse HEAD)"
@@ -456,9 +469,11 @@ services:
         read_only: true
 ```
 
-Name both files, because `make demo-remote` doesn't look for override files:
+Name both files, because `make demo-remote` doesn't look for override files, and
+unset `WES_TOKEN`, because the host refuses both:
 
 ```bash
+unset WES_TOKEN
 export WES_TOKEN_FILE=/run/wes-token
 make demo-remote COMPOSE="docker compose -f prototype/compose.yaml -f my-override.yaml"
 ```
@@ -516,7 +531,13 @@ ga4gh-io-schema outputs --schema examples/demo/ga4gh-io.schema.json --run-log ru
 ```
 
 `conquest.py wait` uses plain WES requests only, so it works with any WES. It
-reads `WES_TOKEN`, not `WES_TOKEN_FILE`.
+reads `WES_TOKEN` only. If your token is in a file, set it for this command, with
+the path of the file on your machine:
+
+```bash
+WES_TOKEN="$(cat /absolute/path/to/wes-token)" \
+  python examples/demo/conquest.py wait "$RUN_ID" --wes-url "$WES_URL" > run-log.json
+```
 
 Expected: the state every 10 seconds until the run ends (at most an hour,
 unless you give another number of seconds with `--timeout`), then the normalised
@@ -541,8 +562,9 @@ If not:
 
 ### Step 6: clean up
 
-Stop the stack, and remove the tool from the TRS if you registered it in step 2
-and nobody else uses it. This deletes all versions of the tool:
+Wait until the run has ended: until then, the WES may still fetch the workflow
+from the TRS, also if `conquest.py wait` gave up. Then stop the stack, and remove
+the tool from the TRS if you registered it in step 2 and nobody else uses it. This deletes all versions of the tool:
 
 ```bash
 make demo-down

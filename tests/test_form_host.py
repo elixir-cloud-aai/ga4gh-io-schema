@@ -1061,6 +1061,9 @@ def test_main_rejects_urls_with_user_information(
         "https://me:x s3cret@api.example.org/x",
         "https://api.example.org:s3cret/x",
         "https://api.example.org/ s3cret",
+        "https://api.example.org/\x1b]0;s3cret\x07",
+        "https://api^s3cret/x",
+        "https://:443/s3cret",
     ],
 )
 def test_malformed_urls_are_refused_without_repeating_them(
@@ -1071,8 +1074,8 @@ def test_malformed_urls_are_refused_without_repeating_them(
     Args:
         capsys: Pytest fixture capturing the output.
         option: The option that gets the URL.
-        url: A URL without a scheme, one that can't be parsed, and ones whose
-            password or port has characters that don't belong there.
+        url: A URL without a scheme, one that can't be parsed, one without a
+            host, and ones with characters that don't belong there.
     """
     with pytest.raises(SystemExit):
         form_host.main([option, url])
