@@ -4,6 +4,7 @@
 
 """Tests for the packaging, schema identifiers and documentation of the project."""
 
+import os
 import re
 import shutil
 import subprocess
@@ -753,6 +754,166 @@ def test_prototype_passes_the_wes_token_but_make_demo_clears_it() -> None:
         "WES_TOKEN_FILE=",
         "WES_PROFILE=",
     }
+
+
+#: Stands in for ``docker``: writes its arguments and the variables of the demo
+#: that it gets to ``$DOCKER_LOG``, and fails for ``up`` if ``$DOCKER_FAILS``.
+DOCKER_STUB = """#!/bin/sh
+{
+  echo "args: $*"
+  for name in TRS_URL WES_URL WES_PROFILE WES_TOKEN WES_TOKEN_FILE; do
+    eval "echo \\"$name=\\${$name-unset}\\""
+  done
+} >> "$DOCKER_LOG"
+case "$*" in
+  *" up "*) test -z "$DOCKER_FAILS" ;;
+  *" logs "*) echo "form_host.py: error: the reason" ;;
+esac
+"""
+REMOTE = {
+    "TRS_URL": "https://trs.example.org/ga4gh/trs/v2",
+    "WES_URL": "https://wes.example.org/ga4gh/wes/v1",
+}
+
+
+def _demo_remote(
+    tmp_path: Path, command: list[str], **env: str
+) -> tuple[subprocess.CompletedProcess[str], str]:
+    """Run a command of the demo with a stub in place of ``docker``.
+
+    Args:
+        tmp_path: Directory for the stub and its log.
+        command: The command, run at the root of the repository.
+        env: Variables of the demo; those of the tests' environment are dropped.
+
+    Returns:
+        The finished command and the log of the stub (empty if it didn't run).
+    """
+    stub = tmp_path / "docker"
+    stub.write_text(DOCKER_STUB, encoding="utf-8")
+    stub.chmod(0o755)
+    log = tmp_path / "docker.log"
+    dropped = ("TRS_", "WES_", "DEMO_", "MAKE", "MFLAGS", "COMPOSE")
+    base = {k: v for k, v in os.environ.items() if not k.startswith(dropped)}
+    base["PATH"] = f"{tmp_path}{os.pathsep}{base['PATH']}"
+    base["DOCKER_LOG"] = str(log)
+    result = subprocess.run(
+        command,
+        cwd=REPO_ROOT,
+        env=base | env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result, log.read_text("utf-8") if log.exists() else ""
+
+
+def _documented_remote_command() -> str:
+    """Return the ``docker compose`` command that the docs give for it."""
+    page = (REPO_ROOT / "docs" / "adoption" / "prototype.md").read_text("utf-8")
+    blocks = re.findall(r"```bash\n(.*?)```", page, re.S)
+    (command,) = [block for block in blocks if "${TRS_URL:?" in block]
+    return command
+
+
+@pytest.mark.skipif(shutil.which("make") is None, reason="needs make")
+@pytest.mark.parametrize("missing", ["TRS_URL", "WES_URL"])
+@pytest.mark.parametrize("empty", [{}, {"value": ""}])
+def test_make_demo_remote_needs_a_trs_and_a_wes(
+    tmp_path: Path, missing: str, empty: dict[str, str]
+) -> None:
+    """Test that ``make demo-remote`` starts nothing without both URLs (#153).
+
+    Args:
+        tmp_path: Pytest fixture providing a temporary directory.
+        missing: The variable that is unset or empty.
+        empty: Whether it is set, to an empty value.
+    """
+    env = {name: url for name, url in REMOTE.items() if name != missing}
+    if empty:
+        env[missing] = ""
+
+    result, log = _demo_remote(tmp_path, ["make", "demo-remote"], **env)
+
+    assert result.returncode != 0
+    assert f"{missing} is not set" in result.stderr
+    assert log == ""
+
+
+@pytest.mark.skipif(shutil.which("make") is None, reason="needs make")
+def test_make_demo_remote_starts_the_stack(tmp_path: Path) -> None:
+    """Test that the stack gets the settings, and that they are printed.
+
+    The token is passed on but never printed. Settings that the shell doesn't
+    have are passed as empty, so that those of a ``.env`` file don't count:
+    what is printed is what the stack uses.
+
+    Args:
+        tmp_path: Pytest fixture providing a temporary directory.
+    """
+    env = REMOTE | {"WES_TOKEN": "s3cret", "WES_PROFILE": "conquest"}
+
+    result, log = _demo_remote(tmp_path, ["make", "demo-remote"], **env)
+
+    assert result.returncode == 0, result.stderr
+    assert "compose -f prototype/compose.yaml up --detach --build --wait" in log
+    for name, value in env.items():
+        assert f"{name}={value}\n" in log
+    assert "WES_TOKEN_FILE=\n" in log
+    for text in (*REMOTE.values(), "conquest", "http://127.0.0.1:8000/"):
+        assert text in result.stdout
+    assert "token: sent" in result.stdout
+    assert "s3cret" not in result.stdout + result.stderr
+    assert "s3cret" not in "".join(re.findall(r"^args: .*$", log, re.M))
+
+    result, _ = _demo_remote(tmp_path, ["make", "demo-remote"], **REMOTE)
+
+    assert "token: none" in result.stdout
+    assert "profile: none" in result.stdout
+
+
+@pytest.mark.skipif(shutil.which("make") is None, reason="needs make")
+def test_make_demo_remote_shows_why_the_host_does_not_start(tmp_path: Path) -> None:
+    """Test that a failed start shows the reason, and not the URLs.
+
+    The host refuses, for example, URLs with credentials, which mustn't be
+    printed.
+
+    Args:
+        tmp_path: Pytest fixture providing a temporary directory.
+    """
+    env = REMOTE | {
+        "WES_URL": "https://me:s3cret@wes.example.org/",
+        "DOCKER_FAILS": "1",
+    }
+
+    result, _ = _demo_remote(tmp_path, ["make", "demo-remote"], **env)
+
+    assert result.returncode != 0
+    assert "form_host.py: error: the reason" in result.stderr
+    assert "s3cret" not in result.stdout + result.stderr
+
+
+def test_documented_command_needs_a_trs_and_a_wes(tmp_path: Path) -> None:
+    """Test the command for users without ``make``, as the docs have it.
+
+    Args:
+        tmp_path: Pytest fixture providing a temporary directory.
+    """
+    command = ["bash", "-c", _documented_remote_command()]
+
+    for missing in REMOTE:
+        env = {name: url for name, url in REMOTE.items() if name != missing}
+        result, log = _demo_remote(tmp_path, command, **env)
+        assert result.returncode != 0
+        assert missing in result.stderr
+        assert log == ""
+
+    result, log = _demo_remote(tmp_path, command, **REMOTE)
+    assert result.returncode == 0, result.stderr
+    assert "compose -f prototype/compose.yaml up --detach --build --wait" in log
+    for name, value in REMOTE.items():
+        assert f"{name}={value}\n" in log
 
 
 def test_read_the_docs_installs_the_lock() -> None:

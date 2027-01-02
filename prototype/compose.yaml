@@ -29,6 +29,7 @@
 #   never to the TRS or the page. Without either, the host sends no
 #   credentials. A token in the environment expires: renew it by hand and
 #   restart. `make demo` clears all WES_* variables and TRS_URL.
+#   `make demo-remote` passes them on, and needs TRS_URL and WES_URL.
 # - DEMO_UID, DEMO_GID: user and group that the stub and the host run as
 #   (default: the image's unprivileged user, 65534; `make demo` sets the user
 #   running it), so that they can read examples/ of a checkout that isn't readable by

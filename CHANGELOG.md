@@ -56,6 +56,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the main workflow file from the URL of the primary descriptor in TRS, and
   refuses any other URL than one of a file on GitHub at a full commit SHA.
   Without the profile, run requests don't change. (#152)
+- `make demo-remote` starts the demo with the TRS and the WES of `TRS_URL`
+  and `WES_URL`, refuses to start without them, and prints what it points at,
+  without the token. The docs go from a checkout to a run and its outputs,
+  step by step ("Run it against a real TRS and WES" in Prototype). (#153)
 - The demo page has two tabs under the header: Inputs, with the form and
   the run request as before, and Outputs, for mock outputs (#162).
   The tabs follow the ARIA tab pattern (arrow keys, Home, End) and the open
