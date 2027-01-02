@@ -320,7 +320,9 @@ You need, besides the [prerequisites](#prerequisites) of the demo:
 
 - **A TRS that the WES can reach,** where you may register tools, for
   example, a [TRS-Filer](https://github.com/elixir-cloud-aai/trs-filer)
-  deployment. The TRS stub won't do: only the stack itself reaches it.
+  deployment. The TRS stub won't do: only the stack itself reaches it. Reading
+  must need no token: the host sends none to the TRS, and a WES that fetches the
+  workflow has none for it.
 - **A WES that runs WDL 1.1** and can fetch the test data (from
   `raw.githubusercontent.com`) and the samtools image (from `quay.io`). It
   must fetch workflows from TRS URLs, or be a
@@ -328,7 +330,7 @@ You need, besides the [prerequisites](#prerequisites) of the demo:
   host builds another request (see [Run requests for
   Conquest](form.md#run-requests-for-conquest)).
 - **Access tokens,** if the two check them: one that may write tools for the
-  TRS, and one that may start runs for the WES. Both then need `https` URLs.
+  TRS (used in steps 2 and 6 only), and one that may start runs for the WES. Both then need `https` URLs.
 - **Python** (3.11.5 or later) with this package, for steps 2 and 5.
 - **A checkout at a pushed commit:** the URL of the workflow in TRS names the
   commit, and Conquest fetches the workflow by it.
@@ -353,6 +355,8 @@ If not:
 
 - `404` or an HTML page: the URL isn't the base URL of the API; it ends with
   the version, as above.
+- `401` or `403` from the TRS: it doesn't let you read without a token; use
+  another one.
 - No `1.1` for `WDL`: the WES may refuse the run in step 4; use another one.
 - The services answer here, but the WES can't reach the TRS: you can't see it
   yet; the run fails in step 5.
@@ -437,10 +441,20 @@ This one also reads `prototype/.env`, if you have one, for what the shell
 doesn't set, and may need `DEMO_UID` and `DEMO_GID` (see
 [Testbed](testbed.md#run-it)).
 
+For a token in a file (`WES_TOKEN_FILE`, a path inside the `host` container),
+write an override file that mounts it, and name both files, because
+`make demo-remote` doesn't look for override files:
+
+```bash
+make demo-remote COMPOSE="docker compose -f prototype/compose.yaml -f my-override.yaml"
+```
+
 If not:
 
 - `TRS_URL is not set` or `WES_URL is not set`: nothing was started; export
-  the variable as in step 1.
+  the variable as in step 1. `sudo` drops the variables: use `sudo
+  --preserve-env=TRS_URL,WES_URL,WES_TOKEN,WES_TOKEN_FILE,WES_PROFILE make
+  demo-remote`, never the token itself on the command line.
 - "The demo did not start", with an error of `form_host.py`: the host refuses
   a setting, for example, a token with an `http` WES URL, a URL with
   credentials in it, or both `WES_TOKEN` and `WES_TOKEN_FILE`. Correct it and
@@ -461,8 +475,9 @@ Expected: the id of the run and its state, for example, `QUEUED` or
 
 If not:
 
-- "Can't list the workflows": the container can't reach the TRS, although your
-  machine can. For services on your own machine, see [Point it at a real TRS or
+- "Can't list the workflows", with `401` or `403`: the TRS wants a token for
+  reading, which the host doesn't send; use another TRS. With another reason: the
+  container can't reach the TRS, although your machine can. For services on your own machine, see [Point it at a real TRS or
   WES](#point-it-at-a-real-trs-or-wes).
 - The workflow isn't in the list: it isn't in this TRS; see step 2.
 - `401` or `403` from the WES: the token in `WES_TOKEN` is missing, has expired
@@ -489,7 +504,8 @@ ga4gh-io-schema outputs --schema examples/demo/ga4gh-io.schema.json --run-log ru
 `conquest.py wait` uses plain WES requests only, so it works with any WES. It
 reads `WES_TOKEN`, not `WES_TOKEN_FILE`.
 
-Expected: the state every 10 seconds until the run ends, then the normalised
+Expected: the state every 10 seconds until the run ends (at most an hour,
+unless you give another number of seconds with `--timeout`), then the normalised
 outputs, with `"state": "COMPLETE"`, `"conformance": "conformant"`, and a URI
 for each of `filtered_bam`, `filtered_bam_index`, `report` and `read_counts`.
 
@@ -504,6 +520,8 @@ If not:
   directory" under `unconverted`: the WES reports paths on its own disk. Name
   the directory and the URI under which the WES serves it, with `--local-dir`
   and `--output-dir` (see [Output normaliser](../tools/outputs.md)).
+- "hasn't ended": the run took longer than the command waits. Run both commands
+  again; the run goes on meanwhile.
 - `401` while waiting: the token has expired. Set a new one and run the command
   again; the run goes on meanwhile.
 
@@ -516,15 +534,21 @@ and nobody else uses it. This deletes all versions of the tool:
 make demo-down
 printf 'Authorization: Bearer %s' "$TRS_TOKEN" |
   curl -sS -X DELETE -H @- "$TRS_URL/tools/ga4gh-io-schema-demo"
-unset TRS_TOKEN WES_TOKEN WES_PROFILE
-rm -f run-log.json
 ```
 
 Expected: the id of the tool, `"ga4gh-io-schema-demo"`. To delete only the
 version that you added, put `/versions/1.1.0` after the id of the tool. With a
 TRS that needs no token, leave out the line with `printf` and `-H @-`. `401` or
-`403` means that the token may not delete the tool. The run and its outputs stay
-at the WES, for as long as it keeps them.
+`403` means that the token has expired (set a new one as in step 1, and repeat) or may
+not delete the tool. The run and its outputs stay at the WES, for as long as it
+keeps them.
+
+Once the tool is gone, drop the settings and the log:
+
+```bash
+unset TRS_URL WES_URL TRS_TOKEN WES_TOKEN WES_PROFILE
+rm -f run-log.json
+```
 
 ### What was tested
 

@@ -1762,9 +1762,13 @@ def _http_url(value: str) -> str:
         argparse.ArgumentTypeError: If it isn't an ``http(s)`` URL, or has
             user information (e.g., a password), a query or a fragment
             (which may hold a token), which the host's error messages would
-            show in the browser.
+            show in the browser. No message repeats the value.
     """
-    parts = urllib.parse.urlsplit(value)
+    try:
+        parts = urllib.parse.urlsplit(value)
+    except ValueError:
+        # argparse would show the value with a ValueError
+        raise argparse.ArgumentTypeError("not an http(s) URL") from None
     if "@" in parts.netloc:
         # Not repeated: it may hold a password
         raise argparse.ArgumentTypeError(
@@ -1778,7 +1782,10 @@ def _http_url(value: str) -> str:
             "base URLs with a query or a fragment (?… or #…) aren't accepted"
         )
     if parts.scheme not in ("http", "https") or not parts.netloc:
-        raise argparse.ArgumentTypeError(f"not an http(s) URL: {value}")
+        # Not repeated either: without a scheme, user information isn't found
+        raise argparse.ArgumentTypeError(
+            "not an http(s) URL (http://... or https://...)"
+        )
     return value
 
 

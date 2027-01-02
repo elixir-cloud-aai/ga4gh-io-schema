@@ -1053,6 +1053,28 @@ def test_main_rejects_urls_with_user_information(
 
 @pytest.mark.parametrize("option", ["--trs-url", "--wes-url"])
 @pytest.mark.parametrize(
+    "url", ["me:s3cret@api.example.org/x", "https://me:s3cret@[api.example.org/x"]
+)
+def test_malformed_urls_are_refused_without_repeating_them(
+    capsys: pytest.CaptureFixture[str], option: str, url: str
+) -> None:
+    """Test that the error for a malformed URL doesn't show its password.
+
+    Args:
+        capsys: Pytest fixture capturing the output.
+        option: The option that gets the URL.
+        url: A URL without a scheme, and one that can't be parsed.
+    """
+    with pytest.raises(SystemExit):
+        form_host.main([option, url])
+
+    error = capsys.readouterr().err
+    assert "not an http(s) URL" in error
+    assert "s3cret" not in error
+
+
+@pytest.mark.parametrize("option", ["--trs-url", "--wes-url"])
+@pytest.mark.parametrize(
     "url",
     [
         "https://trs.example.org/ga4gh/trs/v2?token=secret",

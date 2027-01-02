@@ -866,6 +866,12 @@ def test_make_demo_remote_starts_the_stack(tmp_path: Path) -> None:
     assert "s3cret" not in result.stdout + result.stderr
     assert "s3cret" not in "".join(re.findall(r"^args: .*$", log, re.M))
 
+    result, _ = _demo_remote(
+        tmp_path, ["make", "demo-remote"], **REMOTE, WES_TOKEN_FILE="/run/token"
+    )
+
+    assert "token: sent" in result.stdout
+
     result, _ = _demo_remote(tmp_path, ["make", "demo-remote"], **REMOTE)
 
     assert "token: none" in result.stdout

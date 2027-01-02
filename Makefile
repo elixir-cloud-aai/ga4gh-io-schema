@@ -27,7 +27,7 @@ export DEMO_PORT DEMO_TRS_PORT DEMO_UID DEMO_GID
 help:
 	@echo "make demo            build and start the demo, then open http://127.0.0.1:$(DEMO_PORT)/"
 	@echo "make demo-remote     as demo, with the TRS of TRS_URL and the WES of WES_URL"
-	@echo "make demo-start     start the demo without building, e.g., offline"
+	@echo "make demo-start      start the demo without building, e.g., offline"
 	@echo "make demo-logs       follow the logs of the stub and the host"
 	@echo "make demo-down       stop the demo and remove its containers"
 	@echo "make demo-clean      as demo-down, and remove the image too"
@@ -61,7 +61,8 @@ demo-remote:
 	@: "$${WES_TOKEN=}" "$${WES_TOKEN_FILE=}" "$${WES_PROFILE=}"; \
 	export WES_TOKEN WES_TOKEN_FILE WES_PROFILE; \
 	$(COMPOSE) up --detach --build --wait || { \
-		echo "The demo did not start. The last lines of the host:" >&2; \
+		echo "The demo did not start. An earlier one may still run with its old settings: make demo-down stops it." >&2; \
+		echo "The last lines of the host:" >&2; \
 		$(COMPOSE) logs --no-log-prefix --tail 5 host >&2; \
 		exit 1; \
 	}; \
