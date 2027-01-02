@@ -400,9 +400,11 @@ curl -sS "$TRS_URL/tools/ga4gh-io-schema-demo/versions/1.1.0/PLAIN_WDL/descripto
 ```
 
 On a TRS that others use for this demo, too, register it under an id of your own,
-so that nobody replaces or deletes the entry of another: set `trs_tool_id` in
+so that nobody replaces or deletes the entry of another: set `trs_tool_id`, and
+a `title` that you recognise in the list of the page, in
 `examples/demo/schema.overlay.json`, run `python examples/demo/build_schema.py`
-(after `pip install -e ".[wdl]"`), and use this id in the commands below.
+(after `pip install -e ".[wdl]"`), and use this id in the commands below and this
+title in step 4.
 
 ```bash
 python examples/demo/register.py --trs-url "$TRS_URL" --revision "$(git rev-parse HEAD)"
